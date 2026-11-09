@@ -1,0 +1,889 @@
+<script setup>
+import { ref, computed, onMounted, onBeforeUnmount } from "vue";
+import { useRoute, useRouter } from "vue-router";
+import { useStore } from "vuex";
+import {
+  TOTAL,
+  NUMBERS_PER_TICKET,
+  MOCK_SEQUENCE,
+  MOCK_ROUND,
+  MOCK_TICKETS,
+} from "./mockPainel";
+
+// Painel de exibição do sorteio (tela cheia, pensado para TV/projeção).
+// Sorteio manual: clique em um número da cartela para "sortear".
+// Dados mockados até a API de números sorteados existir.
+
+const store = useStore();
+const route = useRoute();
+const router = useRouter();
+const id = route.params.id;
+
+const LETTERS = ["A", "J", "U", "D", "E"];
+const PER_LETTER = 15;
+const AUTO_INTERVAL_MS = 4000;
+// destaque do termômetro: 0 = sem destaque, 1 = máximo (vitória)
+const EMPHASIS = { 17: 0.15, 18: 0.45, 19: 0.7, 20: 1 };
+
+const round = ref({ ...MOCK_ROUND });
+const calledNumbers = ref([]);
+const autoRunning = ref(false);
+const now = ref(new Date());
+
+let autoTimer = null;
+let clockTimer = null;
+
+// ===== Sorteio =====
+const drawnSet = computed(() => new Set(calledNumbers.value.map((c) => c.number)));
+const lastCalled = computed(() => calledNumbers.value[calledNumbers.value.length - 1] ?? null);
+const drawnCount = computed(() => calledNumbers.value.length);
+const progress = computed(() => Math.round((drawnCount.value / TOTAL) * 100));
+const isFinished = computed(() => drawnCount.value >= TOTAL);
+
+// Grade da sequência: sempre TOTAL posições, preenchidas na ordem em que as bolas saem
+const sequenceSlots = computed(() =>
+  Array.from({ length: TOTAL }, (_, i) => {
+    const call = calledNumbers.value[i];
+    return {
+      order: i + 1,
+      number: call?.number ?? null,
+      last: !!call && i === calledNumbers.value.length - 1,
+    };
+  })
+);
+
+function drawNumber(number) {
+  if (drawnSet.value.has(number) || isFinished.value) return;
+  calledNumbers.value.push({
+    number,
+    drawOrder: calledNumbers.value.length + 1,
+    drawnAt: new Date().toISOString(),
+  });
+  if (isFinished.value) stopAuto();
+}
+
+function undoLast() {
+  calledNumbers.value.pop();
+}
+
+function nextMockNumber() {
+  return MOCK_SEQUENCE.find((n) => !drawnSet.value.has(n));
+}
+
+function toggleAuto() {
+  if (autoRunning.value) return stopAuto();
+  autoRunning.value = true;
+  autoTimer = setInterval(() => {
+    const n = nextMockNumber();
+    if (n === undefined) return stopAuto();
+    drawNumber(n);
+  }, AUTO_INTERVAL_MS);
+}
+
+function stopAuto() {
+  autoRunning.value = false;
+  clearInterval(autoTimer);
+  autoTimer = null;
+}
+
+// ===== Cartelas e acertos =====
+const hitsByTicket = computed(() =>
+  MOCK_TICKETS.map((t) => ({
+    number: t.number,
+    hits: t.numbers.reduce((acc, n) => acc + (drawnSet.value.has(n) ? 1 : 0), 0),
+  }))
+);
+
+// quantidade de cartelas por número de acertos (índice = acertos)
+const hitCounts = computed(() => {
+  const counts = Array(NUMBERS_PER_TICKET + 1).fill(0);
+  for (const t of hitsByTicket.value) {
+    if (t.hits > 0) counts[t.hits]++;
+  }
+  return counts;
+});
+
+const maxHitCount = computed(() => Math.max(1, ...hitCounts.value.slice(1)));
+
+const meterRows = computed(() =>
+  Array.from({ length: NUMBERS_PER_TICKET }, (_, i) => NUMBERS_PER_TICKET - i).map((level) => ({
+    level,
+    count: hitCounts.value[level],
+    pct: (hitCounts.value[level] / maxHitCount.value) * 100,
+    // 0 abaixo de 17, sobe gradualmente até 1 no 20
+    emphasis: EMPHASIS[level] ?? 0,
+    width: 40 + (60 * level) / NUMBERS_PER_TICKET, // seta cresce do 00 ao 20
+  }))
+);
+
+function ballColor(n) {
+  // cor por coluna da cartela, para lembrar o padrão visual do bingo
+  const palette = ["#ff5e7e", "#ffb020", "#3ddc97", "#4cc9f0", "#b388ff"];
+  return palette[Math.floor((n - 1) / PER_LETTER)];
+}
+
+// do verde (20 = vitória) ao vermelho (00), como no termômetro do print
+function levelColor(level) {
+  const hue = (level / NUMBERS_PER_TICKET) * 120;
+  return `hsl(${hue}, 90%, 50%)`;
+}
+
+// ===== Cartela =====
+const board = computed(() =>
+  LETTERS.map((letter, i) => ({
+    letter,
+    cells: Array.from({ length: PER_LETTER }, (_, j) => {
+      const n = i * PER_LETTER + j + 1;
+      return { n, drawn: drawnSet.value.has(n), last: lastCalled.value?.number === n };
+    }),
+  }))
+);
+
+// ===== Textos =====
+const statusLabel = computed(() => {
+  if (isFinished.value) return "Encerrado";
+  return drawnCount.value === 0 ? "Aguardando" : "Em andamento";
+});
+
+const statusClass = computed(() => {
+  if (isFinished.value) return "st-closed";
+  return drawnCount.value === 0 ? "st-scheduled" : "st-running";
+});
+
+const clockText = computed(() =>
+  now.value.toLocaleTimeString("pt-BR", { hour: "2-digit", minute: "2-digit", second: "2-digit" })
+);
+
+function exit() {
+  router.push(`/sorteios/${id}`);
+}
+
+// ===== Sidebar / navbar / footer (página em tela cheia) =====
+const prevLayout = { showSidenav: true, showNavbar: true, showFooter: true };
+
+// ===== Ciclo de vida =====
+onMounted(() => {
+  prevLayout.showSidenav = store.state.showSidenav;
+  prevLayout.showNavbar = store.state.showNavbar;
+  prevLayout.showFooter = store.state.showFooter;
+  store.state.showSidenav = false;
+  store.state.showNavbar = false;
+  store.state.showFooter = false;
+
+  clockTimer = setInterval(() => (now.value = new Date()), 1000);
+});
+
+onBeforeUnmount(() => {
+  stopAuto();
+  clearInterval(clockTimer);
+  store.state.showSidenav = prevLayout.showSidenav;
+  store.state.showNavbar = prevLayout.showNavbar;
+  store.state.showFooter = prevLayout.showFooter;
+});
+</script>
+
+<template>
+  <div class="painel">
+    <div class="painel-bg" aria-hidden="true"></div>
+
+    <!-- HEADER -->
+    <header class="painel-header">
+      <div class="brand">
+        <div class="brand-badge">
+          <span class="brand-top">Show de Prêmios</span>
+          <span class="brand-sub">Painel do Sorteio</span>
+        </div>
+      </div>
+
+      <div class="round-info">
+        <span class="round-kicker">Rodada {{ round.roundNumber }}</span>
+        <h1 class="round-title">{{ round.description }}</h1>
+        <span class="round-prize" v-if="round.prize">Prêmio: {{ round.prize }}</span>
+      </div>
+
+      <div class="header-right">
+        <span class="status-pill" :class="statusClass">
+          <span class="dot"></span>{{ statusLabel }}
+        </span>
+        <span class="clock">{{ clockText }}</span>
+        <button type="button" class="ctrl-btn" :disabled="!calledNumbers.length" @click="undoLast">
+          <i class="fas fa-rotate-left"></i>&nbsp; Desfazer
+        </button>
+        <button type="button" class="ctrl-btn ctrl-auto" :class="{ 'is-on': autoRunning }"
+          :disabled="isFinished" @click="toggleAuto">
+          <i class="fas" :class="autoRunning ? 'fa-stop' : 'fa-play'"></i>&nbsp;
+          {{ autoRunning ? "Parar teste" : "Teste automático" }}
+        </button>
+        <button class="exit-btn" type="button" title="Voltar para a rodada" @click="exit">
+          <i class="fas fa-arrow-left"></i>
+        </button>
+      </div>
+    </header>
+
+    <!-- CORPO -->
+    <div class="painel-body">
+      <!-- ESQUERDA: cartela + sequência -->
+      <section class="board-card">
+        <div class="board-wrap">
+          <div class="board">
+            <div v-for="col in board" :key="col.letter" class="board-row">
+              <div class="letter">{{ col.letter }}</div>
+              <div class="cells">
+                <button
+                  v-for="c in col.cells"
+                  :key="c.n"
+                  type="button"
+                  class="ball"
+                  :class="{ drawn: c.drawn, last: c.last }"
+                  :disabled="c.drawn || isFinished"
+                  :title="c.drawn ? 'Já sorteado' : `Sortear ${c.n}`"
+                  @click="drawNumber(c.n)"
+                >
+                  <span class="ball-letter">{{ col.letter }}</span>
+                  <span class="ball-number">{{ c.n }}</span>
+                </button>
+              </div>
+            </div>
+          </div>
+        </div>
+
+        <div class="sequence">
+          <div class="seq-head">
+            <span class="now-label">Sequência sorteada</span>
+            <span class="seq-count">{{ drawnCount }} de {{ TOTAL }}</span>
+          </div>
+          <div class="seq-wrap">
+            <div class="seq-grid">
+              <span
+                v-for="s in sequenceSlots"
+                :key="s.order"
+                class="seq-ball"
+                :class="{ filled: s.number !== null, last: s.last }"
+              >
+                {{ s.number ?? s.order }}
+              </span>
+            </div>
+          </div>
+        </div>
+      </section>
+
+      <!-- DIREITA: bola da vez e termômetro -->
+      <aside class="side">
+        <div class="now-card">
+          <span class="now-label">Última bola</span>
+          <transition name="pop" mode="out-in">
+            <div v-if="lastCalled" :key="lastCalled.number + '-' + lastCalled.drawOrder" class="now-ball"
+              :style="{ '--ball': ballColor(lastCalled.number) }">
+              {{ lastCalled.number }}
+            </div>
+            <div v-else key="empty" class="now-ball empty">--</div>
+          </transition>
+          <div class="now-count">
+            <strong>{{ drawnCount }}</strong> de {{ TOTAL }}
+          </div>
+          <div class="progress-track">
+            <div class="progress-fill" :style="{ width: progress + '%' }"></div>
+          </div>
+        </div>
+
+        <div class="meter-card">
+          <div class="card-head">
+            <span class="now-label">Termômetro de acertos</span>
+            <span class="meter-hint">{{ NUMBERS_PER_TICKET }} = vitória</span>
+          </div>
+          <ul class="meter">
+            <li
+              v-for="row in meterRows"
+              :key="row.level"
+              class="meter-row"
+              :class="{ win: row.level === NUMBERS_PER_TICKET, active: row.count > 0, top: row.level >= 18 }"
+              :style="{ '--hl': row.emphasis, '--c': levelColor(row.level), '--w': row.width + '%' }"
+            >
+              <span class="meter-level">{{ String(row.level).padStart(2, "0") }}</span>
+              <div class="meter-slot">
+                <div class="meter-arrow">{{ row.count }}</div>
+              </div>
+            </li>
+          </ul>
+        </div>
+      </aside>
+    </div>
+  </div>
+</template>
+
+<style scoped>
+.painel {
+  position: fixed;
+  inset: 0;
+  z-index: 1050;
+  display: flex;
+  flex-direction: column;
+  gap: 1rem;
+  padding: 1.25rem 1.5rem;
+  color: #f1f3ff;
+  overflow: hidden;
+  background: #0b0e1a;
+}
+
+.painel-bg {
+  position: absolute;
+  inset: 0;
+  z-index: -1;
+  background:
+    radial-gradient(900px 500px at 10% -10%, rgba(94, 114, 228, 0.35), transparent 60%),
+    radial-gradient(800px 500px at 110% 110%, rgba(130, 94, 228, 0.3), transparent 60%),
+    linear-gradient(160deg, #0b0e1a 0%, #111629 100%);
+}
+
+/* ===== HEADER ===== */
+.painel-header {
+  display: grid;
+  grid-template-columns: auto 1fr auto;
+  align-items: center;
+  gap: 1.25rem;
+  padding: 0.8rem 1.1rem;
+  border-radius: 18px;
+  background: rgba(255, 255, 255, 0.05);
+  border: 1px solid rgba(255, 255, 255, 0.08);
+}
+
+.brand-badge {
+  display: flex;
+  flex-direction: column;
+  padding: 0.5rem 1rem;
+  border-radius: 12px;
+  background: linear-gradient(135deg, #ffb020, #ff5e7e);
+  color: #14101f;
+  line-height: 1.1;
+}
+.brand-top {
+  font-weight: 800;
+  font-size: 1.05rem;
+}
+.brand-sub {
+  font-size: 0.7rem;
+  font-weight: 700;
+  text-transform: uppercase;
+  letter-spacing: 0.12em;
+  opacity: 0.8;
+}
+
+.round-info {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+}
+.round-kicker {
+  font-size: 0.75rem;
+  text-transform: uppercase;
+  letter-spacing: 0.14em;
+  color: #ffb020;
+  font-weight: 700;
+}
+.round-title {
+  margin: 0;
+  font-size: clamp(1.3rem, 2.4vw, 2rem);
+  font-weight: 800;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.round-prize {
+  font-size: 0.9rem;
+  color: #3ddc97;
+  font-weight: 600;
+}
+
+.header-right {
+  display: flex;
+  align-items: center;
+  gap: 0.6rem;
+}
+
+.status-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.45rem;
+  padding: 0.4rem 0.9rem;
+  border-radius: 999px;
+  font-weight: 700;
+  font-size: 0.85rem;
+  background: rgba(255, 255, 255, 0.08);
+  white-space: nowrap;
+}
+.status-pill .dot {
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  background: currentColor;
+}
+.st-running { color: #3ddc97; background: rgba(61, 220, 151, 0.14); }
+.st-scheduled { color: #4cc9f0; background: rgba(76, 201, 240, 0.14); }
+.st-closed { color: #b0b6cf; }
+
+.clock {
+  font-variant-numeric: tabular-nums;
+  font-weight: 700;
+  font-size: 1.05rem;
+  opacity: 0.85;
+  margin: 0 0.4rem;
+}
+
+.exit-btn {
+  width: 38px;
+  height: 38px;
+  flex-shrink: 0;
+  border-radius: 50%;
+  border: 1px solid rgba(255, 255, 255, 0.15);
+  background: transparent;
+  color: #f1f3ff;
+  cursor: pointer;
+}
+.exit-btn:hover {
+  background: rgba(255, 255, 255, 0.1);
+}
+
+.ctrl-btn {
+  padding: 0.5rem 0.9rem;
+  border-radius: 12px;
+  border: 1px solid rgba(255, 255, 255, 0.15);
+  background: rgba(255, 255, 255, 0.06);
+  color: #f1f3ff;
+  font-weight: 600;
+  font-size: 0.85rem;
+  white-space: nowrap;
+  cursor: pointer;
+  transition: background 0.2s ease;
+}
+.ctrl-btn:hover:not(:disabled) {
+  background: rgba(255, 255, 255, 0.12);
+}
+.ctrl-btn:disabled {
+  opacity: 0.4;
+  cursor: not-allowed;
+}
+.ctrl-auto {
+  border-color: rgba(61, 220, 151, 0.4);
+  color: #3ddc97;
+}
+.ctrl-auto.is-on {
+  background: rgba(255, 94, 126, 0.15);
+  border-color: rgba(255, 94, 126, 0.5);
+  color: #ff5e7e;
+}
+
+/* ===== BODY ===== */
+.painel-body {
+  flex: 1;
+  min-height: 0;
+  display: grid;
+  grid-template-columns: 1fr 300px;
+  gap: 1rem;
+}
+
+.board-card {
+  min-height: 0;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 0.75rem;
+  padding: 0.9rem;
+  border-radius: 18px;
+  background: rgba(0, 0, 0, 0.35);
+  border: 1px solid rgba(255, 255, 255, 0.08);
+}
+
+/* A cartela ocupa o espaço disponível; o tamanho das bolas é calculado a partir dele */
+.board-wrap {
+  container-type: size;
+  flex: 1;
+  min-height: 0;
+  min-width: 0;
+  display: flex;
+  align-items: center;
+}
+
+.board {
+  --gap: calc(var(--ball) * 0.12);
+  --ball: min(calc((100cqw - 90px) / 16.8), calc((100cqh - 8px) / 5.7));
+  flex: 1;
+  display: flex;
+  flex-direction: column;
+  justify-content: center;
+  gap: var(--gap);
+}
+
+.board-row {
+  display: flex;
+  align-items: center;
+  gap: var(--gap);
+}
+
+.letter {
+  width: 72px;
+  height: var(--ball);
+  flex-shrink: 0;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  font-size: calc(var(--ball) * 0.95);
+  font-weight: 900;
+  line-height: 1;
+  color: #ffd166;
+  text-shadow: 0 0 10px rgba(255, 176, 32, 0.6), 0 3px 0 #8a5a00;
+}
+
+.cells {
+  display: flex;
+  gap: var(--gap);
+}
+
+/* Bola sem sorteio: branca e clara, como no print */
+.ball {
+  width: var(--ball);
+  height: var(--ball);
+  flex-shrink: 0;
+  padding: 0;
+  border: 0;
+  border-radius: 50%;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  color: #14101f;
+  background: radial-gradient(circle at 35% 28%, #ffffff 0%, #f7f9ff 50%, #d9deea 100%);
+  box-shadow: inset 0 -4px 8px rgba(0, 0, 0, 0.15), 0 3px 8px rgba(0, 0, 0, 0.45);
+  cursor: pointer;
+  transition: transform 0.15s ease, box-shadow 0.15s ease;
+}
+.ball:not(:disabled):hover {
+  transform: scale(1.08);
+  box-shadow: inset 0 -4px 8px rgba(0, 0, 0, 0.15), 0 0 14px rgba(255, 255, 255, 0.7);
+}
+.ball:disabled {
+  cursor: default;
+}
+
+.ball-letter {
+  font-size: calc(var(--ball) * 0.17);
+  font-weight: 700;
+  line-height: 1;
+  color: #4a4f66;
+  margin-bottom: calc(var(--ball) * -0.02);
+}
+.ball-number {
+  font-size: calc(var(--ball) * 0.42);
+  font-weight: 900;
+  line-height: 1;
+}
+
+/* Bola já sorteada: cor uniforme e mais escura */
+.ball.drawn {
+  color: rgba(255, 255, 255, 0.55);
+  background: radial-gradient(circle at 35% 28%, #b8223f 0%, #8a1630 55%, #4f0b1c 100%);
+  box-shadow: inset 0 -4px 8px rgba(0, 0, 0, 0.35), 0 2px 4px rgba(0, 0, 0, 0.5);
+}
+.ball.drawn .ball-letter {
+  color: rgba(255, 255, 255, 0.4);
+}
+
+/* Última bola sorteada: destaque com anel */
+.ball.drawn.last {
+  color: #fff;
+  box-shadow: 0 0 0 3px #ffd166, 0 0 18px rgba(255, 209, 102, 0.8);
+}
+.ball.drawn.last .ball-letter {
+  color: #ffd166;
+}
+
+/* ===== SEQUÊNCIA (grade fixa de 75 posições, sem rolagem) ===== */
+.sequence {
+  flex-shrink: 0;
+  height: 158px;
+  display: flex;
+  flex-direction: column;
+  gap: 0.4rem;
+  padding: 0.6rem 0.8rem;
+  border-radius: 14px;
+  background: rgba(255, 255, 255, 0.04);
+  border: 1px solid rgba(255, 255, 255, 0.07);
+}
+
+.seq-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+}
+.seq-head .now-label {
+  margin-bottom: 0;
+}
+.seq-count {
+  font-size: 0.8rem;
+  font-weight: 700;
+  color: #ffb020;
+  font-variant-numeric: tabular-nums;
+}
+
+.seq-wrap {
+  flex: 1;
+  min-height: 0;
+  container-type: size;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+
+/* 25 colunas x 3 linhas = 75 posições; o tamanho das bolas se ajusta ao espaço */
+.seq-grid {
+  --sgap: 5px;
+  --sb: min(calc((100cqw - 24 * var(--sgap)) / 25), calc((100cqh - 2 * var(--sgap)) / 3));
+  display: grid;
+  grid-template-columns: repeat(25, var(--sb));
+  grid-template-rows: repeat(3, var(--sb));
+  gap: var(--sgap);
+  justify-content: center;
+}
+
+.seq-ball {
+  width: var(--sb);
+  height: var(--sb);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  border-radius: 50%;
+  font-size: calc(var(--sb) * 0.4);
+  font-weight: 800;
+  line-height: 1;
+  font-variant-numeric: tabular-nums;
+  color: rgba(255, 255, 255, 0.2);
+  background: rgba(255, 255, 255, 0.05);
+}
+.seq-ball.filled {
+  color: rgba(255, 255, 255, 0.9);
+  background: radial-gradient(circle at 35% 28%, #b8223f 0%, #8a1630 55%, #4f0b1c 100%);
+  box-shadow: inset 0 -2px 4px rgba(0, 0, 0, 0.35);
+}
+.seq-ball.last {
+  color: #fff;
+  box-shadow: 0 0 0 2px #ffd166, 0 0 10px rgba(255, 209, 102, 0.7);
+}
+
+/* ===== SIDE ===== */
+.side {
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 0.8rem;
+}
+
+.now-card,
+.meter-card {
+  padding: 0.9rem 1rem;
+  border-radius: 18px;
+  background: rgba(255, 255, 255, 0.05);
+  border: 1px solid rgba(255, 255, 255, 0.08);
+}
+.now-card {
+  flex-shrink: 0;
+}
+.meter-card {
+  flex: 1;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+}
+
+.now-label {
+  display: block;
+  font-size: 0.72rem;
+  text-transform: uppercase;
+  letter-spacing: 0.14em;
+  font-weight: 700;
+  opacity: 0.6;
+  margin-bottom: 0.5rem;
+}
+
+.card-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  margin-bottom: 0.4rem;
+}
+.card-head .now-label {
+  margin-bottom: 0;
+}
+
+.now-ball {
+  width: min(110px, 13vh);
+  height: min(110px, 13vh);
+  margin: 0.2rem auto 0.5rem;
+  border-radius: 50%;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  font-size: min(3.4rem, 6vh);
+  font-weight: 900;
+  color: #fff;
+  background: radial-gradient(circle at 30% 25%, #fff 0%, var(--ball, #5e72e4) 42%, #161b30 120%);
+  box-shadow: 0 0 36px var(--ball, #5e72e4), inset 0 -10px 18px rgba(0, 0, 0, 0.3);
+  text-shadow: 0 3px 8px rgba(0, 0, 0, 0.45);
+}
+.now-ball.empty {
+  background: rgba(255, 255, 255, 0.06);
+  box-shadow: none;
+  color: rgba(255, 255, 255, 0.3);
+}
+
+.pop-enter-active {
+  transition: transform 0.45s cubic-bezier(0.2, 1.4, 0.4, 1), opacity 0.3s ease;
+}
+.pop-enter-from {
+  transform: scale(0.4) rotate(-20deg);
+  opacity: 0;
+}
+.pop-leave-active {
+  transition: opacity 0.15s ease;
+}
+.pop-leave-to {
+  opacity: 0;
+}
+
+.now-count {
+  text-align: center;
+  font-size: 1rem;
+  opacity: 0.8;
+}
+.now-count strong {
+  font-size: 1.7rem;
+  color: #ffb020;
+}
+
+.progress-track {
+  margin-top: 0.5rem;
+  height: 8px;
+  border-radius: 999px;
+  background: rgba(255, 255, 255, 0.08);
+  overflow: hidden;
+}
+.progress-fill {
+  height: 100%;
+  border-radius: inherit;
+  background: linear-gradient(90deg, #3ddc97, #4cc9f0);
+  transition: width 0.6s ease;
+}
+
+/* ===== TERMÔMETRO (setas empilhadas do 20 ao 00, como no print) ===== */
+.meter-hint {
+  font-size: 0.7rem;
+  font-weight: 700;
+  color: #ffd700;
+  opacity: 0.85;
+}
+
+.meter {
+  flex: 1;
+  min-height: 0;
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+}
+
+.meter-row {
+  flex: 1;
+  min-height: 0;
+  display: grid;
+  grid-template-columns: 30px 1fr;
+  align-items: stretch;
+  gap: 0.5rem;
+  font-variant-numeric: tabular-nums;
+  opacity: 0.4;
+  transition: opacity 0.3s ease;
+}
+.meter-row.active {
+  opacity: 1;
+}
+
+/* 18, 19 e 20: linhas mais altas e separadas do resto */
+.meter-row.top {
+  flex-grow: 1.35;
+  margin-bottom: 6px;
+}
+
+/* número do nível: cresce a partir do 17 (--hl vai de 0 a 1) */
+.meter-level {
+  align-self: center;
+  text-align: right;
+  font-weight: 700;
+  font-size: calc(0.7rem + var(--hl) * 0.4rem);
+  color: color-mix(in srgb, #ffffff calc(100% - var(--hl) * 100%), #ffd700 calc(var(--hl) * 100%));
+}
+
+/* tamanho da seta em degradê (--w): menor no 00, maior no 20.
+   O wrapper existe só para o brilho, já que drop-shadow não pode ser cortado pelo clip-path. */
+.meter-slot {
+  justify-self: end;
+  width: var(--w);
+  min-height: 14px;
+  filter: drop-shadow(0 0 calc(var(--hl) * 10px) var(--c));
+}
+
+/* seta no formato do print, apontando para a esquerda */
+.meter-arrow {
+  height: 100%;
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  padding: 0 0.6rem 0 1.2rem;
+  background: var(--c);
+  color: #14101f;
+  font-weight: 800;
+  font-size: calc(0.7rem + var(--hl) * 0.4rem);
+  clip-path: polygon(0 50%, 14px 0, 100% 0, 100% 100%, 14px 100%);
+  filter: brightness(calc(1 + var(--hl) * 0.3));
+}
+.meter-row:not(.active) .meter-arrow {
+  color: rgba(20, 16, 31, 0.55);
+}
+
+/* vitória (20): texto mais forte */
+.meter-row.win .meter-level,
+.meter-row.win .meter-arrow {
+  font-weight: 900;
+}
+
+/* ===== RESPONSIVO ===== */
+@media (max-width: 1100px) {
+  .painel {
+    overflow: auto;
+  }
+  .painel-body {
+    grid-template-columns: 1fr;
+  }
+  .board-card {
+    height: 70vh;
+  }
+  .side {
+    flex-direction: row;
+  }
+  .now-card,
+  .meter-card {
+    flex: 1 1 0;
+  }
+  .meter-row {
+    min-height: 26px;
+  }
+}
+
+@media (max-width: 720px) {
+  .painel-header {
+    grid-template-columns: 1fr;
+    justify-items: start;
+  }
+  .header-right {
+    flex-wrap: wrap;
+  }
+}
+</style>

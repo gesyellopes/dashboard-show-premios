@@ -130,6 +130,13 @@ const routes = [
     meta: { requiresAuth: true }
   },
   {
+    path: "/sorteios/:id/painel-sorteio",
+    name: "Painel Sorteio",
+    component: () => import("../views/sorteio/PainelSorteio.vue"),
+    props: true,
+    meta: { requiresAuth: true }
+  },
+  {
     path: "/logout",
     name: "Logout",
     beforeEnter: (to, from, next) => {

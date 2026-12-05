@@ -11,7 +11,7 @@ const TICKET_VALUE = Number(process.env.VUE_APP_TICKET_VALUE);
 const SORTEIO = {
   label: "Show de Prêmios Paróquia NSª da Conceição - Várzea da Palma",
   // 6/12/2026 lido como 6 de dezembro de 2026 (formato pt-BR)
-  date: new Date(2026, 11, 5, 19, 0, 0),
+  date: new Date(2026, 11, 6, 13, 0, 0),
 };
 
 /* ------------------------------------------------------------------ */

@@ -19,6 +19,7 @@ export default createStore({
     layout: "default",
     auth: {
       token: localStorage.getItem("token") || null,
+      refreshToken: localStorage.getItem("refreshToken") || null,
       user: JSON.parse(localStorage.getItem("user") || "null"),
     }
   },
@@ -48,23 +49,21 @@ export default createStore({
         state.isNavFixed = false;
       }
     },
-    setAuth(state, { token, user, remember }) {
-      state.auth = { token, user };
+    setAuth(state, { token, refreshToken, user, remember }) {
+      state.auth = { token, refreshToken, user };
 
-      if (remember) {
-        localStorage.setItem("token", token);
-        localStorage.setItem("user", JSON.stringify(user));
-      } else {
-        sessionStorage.setItem("token", token);
-        sessionStorage.setItem("user", JSON.stringify(user));
-      }
+      const storage = remember ? localStorage : sessionStorage;
+      storage.setItem("token", token);
+      storage.setItem("refreshToken", refreshToken);
+      storage.setItem("user", JSON.stringify(user));
     },
     clearAuth(state) {
-      state.auth = { token: null, user: null };
-      localStorage.removeItem("token");
-      localStorage.removeItem("user");
-      sessionStorage.removeItem("token");
-      sessionStorage.removeItem("user");
+      state.auth = { token: null, refreshToken: null, user: null };
+      for (const storage of [localStorage, sessionStorage]) {
+        storage.removeItem("token");
+        storage.removeItem("refreshToken");
+        storage.removeItem("user");
+      }
     },
   },
   actions: {

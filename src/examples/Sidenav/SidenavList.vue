@@ -25,8 +25,9 @@ const visibleItems = computed(() => menuItems.filter((item) => !item.adminOnly |
 const systemItems = [
   { to: "/sistema", label: "Dashboard", section: "sistema", adminOnly: true },
   { to: "/sorteios", label: "Sorteios", section: "sorteios", adminOnly: true },
-  { label: "Eventos" },
-  { label: "Clientes" },
+  { to: "/usuarios", label: "Usuários", section: "usuarios", adminOnly: true },
+  { to: "/eventos", label: "Eventos", section: "eventos" },
+  { to: "/clientes", label: "Clientes", section: "clientes", adminOnly: true },
 ];
 
 const visibleSystemItems = computed(() =>
@@ -35,7 +36,7 @@ const visibleSystemItems = computed(() =>
 
 // Subitens de Configurações (mockados: ainda não possuem rotas)
 const settingsOpen = ref(false);
-const settingsChildren = ["WhatsApp", "Mensagens", "Configurações"];
+const settingsChildren = ["WhatsApp", "Mensagens"];
 
 const closeOnSmallScreen = () => {
   if (window.innerWidth < 1200) {
@@ -60,6 +61,7 @@ const closeOnSmallScreen = () => {
         </li>
       </ul>
 
+      <template v-if="isAdmin">
       <p class="sn-label">Sistema</p>
       <ul class="sn-list">
         <li v-for="item in visibleSystemItems" :key="item.label">
@@ -89,6 +91,9 @@ const closeOnSmallScreen = () => {
           </button>
 
           <ul v-show="settingsOpen" class="sn-sublist">
+            <li v-if="isAdmin">
+              <router-link to="/configuracoes" class="sn-sublink">Sorteios</router-link>
+            </li>
             <li v-for="sub in settingsChildren" :key="sub">
               <button type="button" class="sn-sublink" title="Em breve">
                 {{ sub }}
@@ -97,6 +102,7 @@ const closeOnSmallScreen = () => {
           </ul>
         </li>
       </ul>
+      </template>
     </nav>
   </div>
 </template>

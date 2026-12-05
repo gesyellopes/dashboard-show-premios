@@ -2,8 +2,7 @@
 import { computed } from "vue";
 import { useStore } from "vuex";
 import SidenavList from "./SidenavList.vue";
-import logo from "@/assets/img/logo-ct-dark.png";
-import logoWhite from "@/assets/img/logo-ct.png";
+import logo from "@/assets/img/logo-showpremios.png";
 
 const store = useStore();
 const isRTL = computed(() => store.state.isRTL);
@@ -33,14 +32,12 @@ const darkMode = computed(() => store.state.darkMode);
         id="iconSidenav"
       ></i>
 
-      <router-link class="m-0 navbar-brand" to="/">
+      <router-link class="m-0 navbar-brand sp-sidenav-brand" to="/">
         <img
-          :src="darkMode || sidebarType === 'bg-default' ? logoWhite : logo"
-          class="navbar-brand-img h-100"
-          alt="main_logo"
+          :src="logo"
+          class="navbar-brand-img"
+          alt="Show de Prêmios"
         />
-
-        <span class="ms-2 font-weight-bold me-2">Show de Prêmios</span>
       </router-link>
     </div>
 
@@ -49,3 +46,13 @@ const darkMode = computed(() => store.state.darkMode);
     <sidenav-list />
   </aside>
 </template>
+
+<style>
+/* Logo "Show de Prêmios": o wordmark tem duas linhas, então precisa de mais altura que o padrão do tema */
+.sp-sidenav-brand .navbar-brand-img {
+  height: 3.6rem;
+  width: auto;
+  max-width: 100%;
+  max-height: 3.6rem !important;
+}
+</style>

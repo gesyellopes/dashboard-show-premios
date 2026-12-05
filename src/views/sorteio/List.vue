@@ -6,8 +6,98 @@ import "datatables.net-bs5/css/dataTables.bootstrap5.min.css";
 
 import api from "@/services/api";
 import BaseModal from "@/components/common/BaseModal.vue"; // ajuste se seu path for outro
+import RaffleCreateModal from "./modals/RaffleCreateModal.vue";
+import RaffleEditModal from "./modals/RaffleEditModal.vue";
+import { useStore } from "vuex";
+import Swal from "sweetalert2";
 
 DataTable.use(DataTablesCore);
+
+// ===== Criar sorteio (com rodadas e premiação) =====
+const showCreateModal = ref(false);
+const createLoading = ref(false);
+
+async function createRaffle({ requestData }) {
+  createLoading.value = true;
+  try {
+    const { data } = await api.post("/raffle", requestData);
+    if (!data?.success) {
+      await Swal.fire({ icon: "error", title: "Erro", text: data?.message || "Não foi possível criar o sorteio." });
+      return;
+    }
+    showCreateModal.value = false;
+    await Swal.fire({
+      icon: "success",
+      title: "Sorteio criado",
+      text: `${requestData.rounds.length} rodada(s) cadastrada(s).`,
+    });
+    reloadTable();
+  } catch (error) {
+    const message = error?.response?.data?.message || "Não foi possível criar o sorteio.";
+    await Swal.fire({ icon: "error", title: "Erro", text: message });
+  } finally {
+    createLoading.value = false;
+  }
+}
+
+// ===== Editar / excluir sorteio (somente admin) =====
+const editRaffleOpen = ref(false);
+const editRaffleRow = ref(null);
+const editLoading = ref(false);
+
+async function saveRaffleEdit({ id, requestData }) {
+  editLoading.value = true;
+  try {
+    const { data } = await api.put(`/raffle/${id}`, requestData);
+    if (!data?.success) {
+      await Swal.fire({ icon: "error", title: "Erro", text: data?.message || "Não foi possível salvar o sorteio." });
+      return;
+    }
+    editRaffleOpen.value = false;
+    await Swal.fire({ icon: "success", title: "Sorteio atualizado", timer: 1500, showConfirmButton: false });
+    reloadTable();
+  } catch (error) {
+    const message = error?.response?.data?.message || "Não foi possível salvar o sorteio.";
+    await Swal.fire({ icon: "error", title: "Erro", text: message });
+  } finally {
+    editLoading.value = false;
+  }
+}
+
+async function confirmDeleteRaffle(row) {
+  if (!row?.id) return;
+
+  const result = await Swal.fire({
+    icon: "warning",
+    title: "Excluir sorteio?",
+    text: `O sorteio "${row.name}" será excluído. Só é possível excluir sorteios em que nenhuma rodada foi iniciada.`,
+    showCancelButton: true,
+    confirmButtonText: "Sim, excluir",
+    cancelButtonText: "Cancelar",
+    confirmButtonColor: "#dc3545",
+  });
+  if (!result.isConfirmed) return;
+
+  try {
+    const { data } = await api.delete(`/raffle/${row.id}`);
+    if (!data?.success) {
+      await Swal.fire({ icon: "error", title: "Erro", text: data?.message || "Não foi possível excluir o sorteio." });
+      return;
+    }
+    await Swal.fire({ icon: "success", title: "Sorteio excluído", timer: 1500, showConfirmButton: false });
+    reloadTable();
+  } catch (error) {
+    const message = error?.response?.data?.message || "Não foi possível excluir o sorteio.";
+    await Swal.fire({ icon: "error", title: "Erro", text: message });
+  }
+}
+
+// linha da tabela a partir de um botão (trata a linha "child" do modo responsivo)
+function rowFromElement(el) {
+  let tr = el.closest("tr");
+  if (tr?.classList.contains("child")) tr = tr.previousElementSibling;
+  return dtRef.value?.dt?.row(tr).data() ?? null;
+}
 
 // ===== DataTables refs/helpers =====
 const dtRef = ref(null);
@@ -71,7 +161,10 @@ const loadUnits = async () => {
 };
 
 // ===== Columns =====
-const columns = [
+const store = useStore();
+const isAdmin = store.state.auth?.user?.role === "admin";
+
+const baseColumns = [
   {
     data: null,
     title: "Evento",
@@ -99,6 +192,35 @@ const columns = [
     },
   }
 ];
+
+// Ações: somente admin (editar e excluir sorteio)
+const actionsColumn = {
+  data: null,
+  title: "Ações",
+  name: "actions",
+  orderable: false,
+  defaultContent: "-",
+  render: (_d, _t, row) =>
+    `<button class='btn btn-outline-dark btn-sm mb-0 me-1 js-edit-raffle' data-id='${row?.id}' title='Editar sorteio'><i class='fas fa-pen'></i> Editar</button>` +
+    `<button class='btn btn-danger btn-sm mb-0 js-delete-raffle' data-id='${row?.id}' title='Excluir sorteio'><i class='fas fa-trash'></i> Excluir</button>`,
+};
+
+// Relatório: disponível para todos quando o sorteio tem todas as rodadas encerradas
+const reportColumn = {
+  data: null,
+  title: "Relatório",
+  name: "report",
+  orderable: false,
+  defaultContent: "-",
+  render: (_d, _t, row) =>
+    row?.canReport
+      ? `<button class='btn btn-outline-dark btn-sm mb-0 js-report-raffle' data-id='${row.id}' title='Baixar relatório do sorteio'><i class='fas fa-file-pdf'></i> Relatório</button>`
+      : "<span class='text-muted'>Em andamento</span>",
+};
+
+const columns = isAdmin
+  ? [...baseColumns, reportColumn, actionsColumn]
+  : [...baseColumns, reportColumn];
 
 // ===== DataTables options =====
 const options = {
@@ -186,6 +308,31 @@ function onTableClick(e) {
     return;
   }
 
+  // Relatório do sorteio (todas as rodadas encerradas)
+  const reportEl = e.target?.closest?.(".js-report-raffle");
+  if (reportEl) {
+    e.preventDefault();
+    const id = reportEl.getAttribute("data-id");
+    if (id) router.push(`/sorteios/${id}/relatorio`);
+    return;
+  }
+
+  // Admin: editar / excluir sorteio
+  const editEl = e.target?.closest?.(".js-edit-raffle");
+  if (editEl && isAdmin) {
+    e.preventDefault();
+    editRaffleRow.value = rowFromElement(editEl);
+    if (editRaffleRow.value) editRaffleOpen.value = true;
+    return;
+  }
+
+  const deleteEl = e.target?.closest?.(".js-delete-raffle");
+  if (deleteEl && isAdmin) {
+    e.preventDefault();
+    confirmDeleteRaffle(rowFromElement(deleteEl));
+    return;
+  }
+
   // Modal canhoto (mantém funcionalidade existente)
   const el = e.target?.closest?.(".js-open-mirror");
   if (!el) return;
@@ -222,9 +369,12 @@ onMounted(loadUnits);
           <div class="card-header pb-0">
             <div class="row">
               <div class="col-6 d-flex align-items-center">
-                <h6 class="mb-0">Comunidades</h6>
+                <h6 class="mb-0">Sorteios</h6>
               </div>
               <div class="col-6 text-end">
+                <button class="btn bg-gradient-dark mb-0 me-2" type="button" @click="showCreateModal = true">
+                  <i class="fas fa-plus"></i>&nbsp;&nbsp;Novo Sorteio
+                </button>
                 <button class="btn bg-gradient-dark mb-0" type="button" @click="reloadTable">
                   <i class="fas fa-rotate"></i>&nbsp;&nbsp;Recarregar
                 </button>
@@ -247,6 +397,11 @@ onMounted(loadUnits);
         </div>
       </div>
     </div>
+
+    <!-- ✅ MODAL NOVO SORTEIO -->
+    <RaffleCreateModal v-model="showCreateModal" :submitLoading="createLoading" @submit="createRaffle" />
+    <RaffleEditModal v-if="isAdmin" v-model="editRaffleOpen" :raffle="editRaffleRow" :submitLoading="editLoading"
+      @submit="saveRaffleEdit" />
 
     <!-- ✅ MODAL CANHOTO -->
     <BaseModal v-model="showMirrorModal" title="Canhoto" @close="closeMirrorModal">

@@ -3,11 +3,18 @@ import { ref, onMounted } from "vue";
 import DataTable from "datatables.net-vue3";
 import DataTablesCore from "datatables.net-bs5";
 import "datatables.net-bs5/css/dataTables.bootstrap5.min.css";
-import { useRoute } from "vue-router";
+import { useRoute, useRouter } from "vue-router";
 const route = useRoute();
+const router = useRouter();
 const id = route.params.id;
 
 import api from "@/services/api";
+import Swal from "sweetalert2";
+import { useStore } from "vuex";
+
+// Admin: pode excluir rodadas ainda não iniciadas
+const store = useStore();
+const isAdmin = store.state.auth?.user?.role === "admin";
 import BaseModal from "@/components/common/BaseModal.vue"; // ajuste se seu path for outro
 
 DataTable.use(DataTablesCore);
@@ -147,18 +154,22 @@ const columns = [
     name: "options",
     defaultContent: "-",
     render: (_d, _t, row) => {
+      // Tela do sorteio só existe depois que a rodada foi iniciada
+      const openBtn = `<button class='btn btn-outline-dark btn-sm js-open-painel' data-id='${row.id}' title='Abrir tela do sorteio'><i class='fas fa-tv'></i> Abrir Sorteio</button>`;
       if (!row?.status) return "-";
       if (row.status === 'scheduled') {
-        return `<button class='btn btn-success btn-sm js-start-raffle' data-id='${row.id}' title='Iniciar Rodada'><i class='fas fa-play'></i> Iniciar Rodada</button>`;
+        const deleteBtn = isAdmin ? ` <button class='btn btn-danger btn-sm js-delete-round' data-id='${row.id}' title='Excluir rodada'><i class='fas fa-trash'></i> Excluir</button>` : '';
+        return `<button class='btn btn-success btn-sm js-start-raffle' data-id='${row.id}' title='Iniciar Rodada'><i class='fas fa-play'></i> Iniciar Rodada</button>${deleteBtn}`;
       }
       if (row.status === 'running') {
         return `
+          ${openBtn}
           <button class='btn btn-info btn-sm js-export-csv' data-id='${row.id}' title='Baixar CSV'><i class='fas fa-file-csv'></i> Baixar CSV</button>
           <button class='btn btn-danger btn-sm js-end-raffle' data-id='${row.id}' data-raffle='${id}' title='Encerrar Rodada'><i class='fas fa-stop'></i> Encerrar Rodada</button>
         `;
       }
       if (row.status === 'closed') {
-        return `<span class='text-muted'>Rodada Encerrada</span>`;
+        return `${openBtn} <button class='btn btn-outline-dark btn-sm js-round-details' data-id='${row.id}' title='Ver detalhes da rodada'><i class='fas fa-list'></i> Ver detalhes</button>`;
       }
       return "-";
     }
@@ -238,8 +249,62 @@ async function ajaxTickets(dtRequest, callback) {
   }
 }
 
+// ===== Excluir rodada (somente admin, apenas rodadas não iniciadas) =====
+async function deleteRound(roundId) {
+  const result = await Swal.fire({
+    icon: "warning",
+    title: "Excluir rodada?",
+    text: "A rodada será removida. Só é possível excluir rodadas que ainda não foram iniciadas.",
+    showCancelButton: true,
+    confirmButtonText: "Sim, excluir",
+    cancelButtonText: "Cancelar",
+    confirmButtonColor: "#dc3545",
+  });
+  if (!result.isConfirmed) return;
+
+  try {
+    const { data } = await api.delete(`/raffle/round/${roundId}`);
+    if (!data?.success) {
+      await Swal.fire({ icon: "error", title: "Erro", text: data?.message || "Não foi possível excluir a rodada." });
+      return;
+    }
+    await Swal.fire({ icon: "success", title: "Rodada excluída", timer: 1500, showConfirmButton: false });
+    reloadTable();
+  } catch (error) {
+    const message = error?.response?.data?.message || "Não foi possível excluir a rodada.";
+    await Swal.fire({ icon: "error", title: "Erro", text: message });
+  }
+}
+
 // ===== capture click inside DataTables (supports responsive child rows) =====
 async function onTableClick(e) {
+  // Botão: excluir rodada agendada (somente admin)
+  const deleteRoundBtn = e.target?.closest?.('.js-delete-round');
+  if (deleteRoundBtn) {
+    e.preventDefault();
+    const roundId = deleteRoundBtn.getAttribute('data-id');
+    if (roundId && isAdmin) await deleteRound(roundId);
+    return;
+  }
+
+  // Botão: detalhes da rodada encerrada
+  const detailsBtn = e.target?.closest?.('.js-round-details');
+  if (detailsBtn) {
+    e.preventDefault();
+    const roundId = detailsBtn.getAttribute('data-id');
+    if (roundId) router.push(`/sorteios/${id}/rodadas/${roundId}`);
+    return;
+  }
+
+  // Botão: abrir tela do sorteio desta rodada
+  const painelBtn = e.target?.closest?.('.js-open-painel');
+  if (painelBtn) {
+    e.preventDefault();
+    const roundId = painelBtn.getAttribute('data-id');
+    if (roundId) router.push(`/sorteios/${id}/painel-sorteio?round=${roundId}`);
+    return;
+  }
+
   // Botão: Iniciar Sorteio
   const startBtn = e.target?.closest?.('.js-start-raffle');
   if (startBtn) {

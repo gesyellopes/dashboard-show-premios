@@ -2,43 +2,86 @@
 import { ref, computed, onMounted, onBeforeUnmount } from "vue";
 import { useRoute, useRouter } from "vue-router";
 import { useStore } from "vuex";
-import {
-  TOTAL,
-  NUMBERS_PER_TICKET,
-  MOCK_SEQUENCE,
-  MOCK_ROUND,
-  MOCK_TICKETS,
-} from "./mockPainel";
+import Swal from "sweetalert2";
+import api from "@/services/api";
+import CanhotoViewerModal from "@/components/canhoto/CanhotoViewerModal.vue";
 
 // Painel de exibição do sorteio (tela cheia, pensado para TV/projeção).
-// Sorteio manual: clique em um número da cartela para "sortear".
-// Dados mockados até a API de números sorteados existir.
+// Dados reais da rodada: GET /raffle/round/:id/panel (atualiza a cada poucos segundos).
+// Sorteio manual: clique em uma bola. Desfazer remove a última bola sorteada.
+
+const TOTAL = 75;
+const NUMBERS_PER_TICKET = 20;
+const PER_LETTER = 15;
+const LETTERS = ["A", "J", "U", "D", "E"];
+const REFRESH_MS = 5000;
+// destaque do termômetro: 0 = sem destaque, 1 = máximo (vitória)
+const EMPHASIS = { 17: 0.15, 18: 0.45, 19: 0.7, 20: 1 };
 
 const store = useStore();
 const route = useRoute();
 const router = useRouter();
-const id = route.params.id;
+const raffleId = route.params.id;
+const roundId = route.query.round;
 
-const LETTERS = ["A", "J", "U", "D", "E"];
-const PER_LETTER = 15;
-const AUTO_INTERVAL_MS = 4000;
-// destaque do termômetro: 0 = sem destaque, 1 = máximo (vitória)
-const EMPHASIS = { 17: 0.15, 18: 0.45, 19: 0.7, 20: 1 };
-
-const round = ref({ ...MOCK_ROUND });
+const round = ref({ roundNumber: null, description: "", prize: "", status: "scheduled", ticketsCount: 0 });
 const calledNumbers = ref([]);
-const autoRunning = ref(false);
+const hitCounts = ref(Array(NUMBERS_PER_TICKET + 1).fill(0));
+const busy = ref(false);
+const loadError = ref("");
+
+// ===== Vencedores =====
+const winners = ref([]);
+const celebrating = ref(false);
+const mirrorOpen = ref(false);
+const mirrorTicket = ref("");
+// vencedor aberto no canhoto (validade, contato e arquivo)
+const mirrorWinner = computed(() => winners.value.find((w) => w.ticketNumber === mirrorTicket.value) ?? {});
+let celebrateTimer = null;
+
+// confete fixo (posições sorteadas uma vez, para não mudar a cada atualização)
+const CONFETTI_COLORS = ["#ff5e7e", "#ffb020", "#3ddc97", "#4cc9f0", "#b388ff"];
+const confetti = Array.from({ length: 70 }, (_, i) => ({
+  left: Math.random() * 100,
+  delay: Math.random() * 2.5,
+  duration: 2.8 + Math.random() * 2.2,
+  color: CONFETTI_COLORS[i % CONFETTI_COLORS.length],
+  size: 6 + Math.round(Math.random() * 8),
+}));
+
+function startCelebration() {
+  celebrating.value = true;
+  clearTimeout(celebrateTimer);
+  celebrateTimer = setTimeout(() => (celebrating.value = false), 7000);
+}
+
+function openMirror(ticketNumber) {
+  mirrorTicket.value = ticketNumber;
+  mirrorOpen.value = true;
+}
+
+function closeMirror() {
+  mirrorOpen.value = false;
+}
+
+function onKeydown(e) {
+  if (e.key === "Escape") {
+    if (mirrorOpen.value) closeMirror();
+    else if (celebrating.value) celebrating.value = false;
+  }
+}
 const now = ref(new Date());
 
-let autoTimer = null;
+let refreshTimer = null;
 let clockTimer = null;
 
-// ===== Sorteio =====
+// ===== Estado da rodada =====
 const drawnSet = computed(() => new Set(calledNumbers.value.map((c) => c.number)));
 const lastCalled = computed(() => calledNumbers.value[calledNumbers.value.length - 1] ?? null);
 const drawnCount = computed(() => calledNumbers.value.length);
 const progress = computed(() => Math.round((drawnCount.value / TOTAL) * 100));
-const isFinished = computed(() => drawnCount.value >= TOTAL);
+const isRunning = computed(() => round.value.status === "running");
+const canDraw = computed(() => isRunning.value && !busy.value);
 
 // Grade da sequência: sempre TOTAL posições, preenchidas na ordem em que as bolas saem
 const sequenceSlots = computed(() =>
@@ -52,57 +95,73 @@ const sequenceSlots = computed(() =>
   })
 );
 
-function drawNumber(number) {
-  if (drawnSet.value.has(number) || isFinished.value) return;
-  calledNumbers.value.push({
-    number,
-    drawOrder: calledNumbers.value.length + 1,
-    drawnAt: new Date().toISOString(),
-  });
-  if (isFinished.value) stopAuto();
-}
-
-function undoLast() {
-  calledNumbers.value.pop();
-}
-
-function nextMockNumber() {
-  return MOCK_SEQUENCE.find((n) => !drawnSet.value.has(n));
-}
-
-function toggleAuto() {
-  if (autoRunning.value) return stopAuto();
-  autoRunning.value = true;
-  autoTimer = setInterval(() => {
-    const n = nextMockNumber();
-    if (n === undefined) return stopAuto();
-    drawNumber(n);
-  }, AUTO_INTERVAL_MS);
-}
-
-function stopAuto() {
-  autoRunning.value = false;
-  clearInterval(autoTimer);
-  autoTimer = null;
-}
-
-// ===== Cartelas e acertos =====
-const hitsByTicket = computed(() =>
-  MOCK_TICKETS.map((t) => ({
-    number: t.number,
-    hits: t.numbers.reduce((acc, n) => acc + (drawnSet.value.has(n) ? 1 : 0), 0),
-  }))
-);
-
-// quantidade de cartelas por número de acertos (índice = acertos)
-const hitCounts = computed(() => {
-  const counts = Array(NUMBERS_PER_TICKET + 1).fill(0);
-  for (const t of hitsByTicket.value) {
-    if (t.hits > 0) counts[t.hits]++;
+async function load() {
+  if (!roundId) {
+    loadError.value = "Rodada não informada.";
+    return;
   }
-  return counts;
-});
+  try {
+    const { data } = await api.get(`/raffle/round/${roundId}/panel`, { params: { raffle_id: raffleId } });
+    if (!data?.success) {
+      loadError.value = data?.message || "Não foi possível carregar a rodada.";
+      return;
+    }
+    round.value = data.data.round;
+    calledNumbers.value = data.data.calledNumbers;
 
+    const counts = Array(NUMBERS_PER_TICKET + 1).fill(0);
+    for (const h of data.data.hitsBreakdown) {
+      if (h.hits >= 1 && h.hits <= NUMBERS_PER_TICKET) counts[h.hits] = h.count;
+    }
+    hitCounts.value = counts;
+
+    const previousWinners = winners.value.length;
+    winners.value = data.data.winners ?? [];
+    if (previousWinners === 0 && winners.value.length > 0) startCelebration();
+    loadError.value = "";
+  } catch (e) {
+    loadError.value = e?.response?.data?.message || "Não foi possível carregar a rodada.";
+  }
+}
+
+async function drawNumber(number) {
+  if (!canDraw.value || drawnSet.value.has(number)) return;
+  busy.value = true;
+  try {
+    const { data } = await api.post("/raffle/round/call-number/", {
+      raffle_id: Number(raffleId),
+      round_id: Number(roundId),
+      called_number: number,
+    });
+    if (!data?.success) throw new Error(data?.message || "Não foi possível sortear o número.");
+    await load();
+  } catch (e) {
+    await Swal.fire({ icon: "error", title: "Erro", text: e?.response?.data?.message || e.message });
+  } finally {
+    busy.value = false;
+  }
+}
+
+async function undoLast() {
+  const last = lastCalled.value;
+  if (!last || !canDraw.value) return;
+  busy.value = true;
+  try {
+    const { data } = await api.post("/raffle/round/remove-call-number/", {
+      raffle_id: Number(raffleId),
+      round_id: Number(roundId),
+      called_number: last.number,
+    });
+    if (!data?.success) throw new Error(data?.message || "Não foi possível desfazer.");
+    await load();
+  } catch (e) {
+    await Swal.fire({ icon: "error", title: "Erro", text: e?.response?.data?.message || e.message });
+  } finally {
+    busy.value = false;
+  }
+}
+
+// ===== Termômetro de acertos =====
 const maxHitCount = computed(() => Math.max(1, ...hitCounts.value.slice(1)));
 
 const meterRows = computed(() =>
@@ -128,7 +187,7 @@ function levelColor(level) {
   return `hsl(${hue}, 90%, 50%)`;
 }
 
-// ===== Cartela =====
+// ===== Cartela (75 bolas) =====
 const board = computed(() =>
   LETTERS.map((letter, i) => ({
     letter,
@@ -141,13 +200,15 @@ const board = computed(() =>
 
 // ===== Textos =====
 const statusLabel = computed(() => {
-  if (isFinished.value) return "Encerrado";
-  return drawnCount.value === 0 ? "Aguardando" : "Em andamento";
+  if (round.value.status === "closed") return "Encerrado";
+  if (round.value.status === "running") return drawnCount.value === 0 ? "Aguardando" : "Em andamento";
+  return "Não iniciado";
 });
 
 const statusClass = computed(() => {
-  if (isFinished.value) return "st-closed";
-  return drawnCount.value === 0 ? "st-scheduled" : "st-running";
+  if (round.value.status === "closed") return "st-closed";
+  if (round.value.status === "running") return drawnCount.value === 0 ? "st-scheduled" : "st-running";
+  return "st-scheduled";
 });
 
 const clockText = computed(() =>
@@ -155,14 +216,14 @@ const clockText = computed(() =>
 );
 
 function exit() {
-  router.push(`/sorteios/${id}`);
+  router.push(`/sorteios/${raffleId}`);
 }
 
 // ===== Sidebar / navbar / footer (página em tela cheia) =====
 const prevLayout = { showSidenav: true, showNavbar: true, showFooter: true };
 
 // ===== Ciclo de vida =====
-onMounted(() => {
+onMounted(async () => {
   prevLayout.showSidenav = store.state.showSidenav;
   prevLayout.showNavbar = store.state.showNavbar;
   prevLayout.showFooter = store.state.showFooter;
@@ -171,11 +232,18 @@ onMounted(() => {
   store.state.showFooter = false;
 
   clockTimer = setInterval(() => (now.value = new Date()), 1000);
+  window.addEventListener("keydown", onKeydown);
+  await load();
+  refreshTimer = setInterval(() => {
+    if (!busy.value) load();
+  }, REFRESH_MS);
 });
 
 onBeforeUnmount(() => {
-  stopAuto();
   clearInterval(clockTimer);
+  clearInterval(refreshTimer);
+  clearTimeout(celebrateTimer);
+  window.removeEventListener("keydown", onKeydown);
   store.state.showSidenav = prevLayout.showSidenav;
   store.state.showNavbar = prevLayout.showNavbar;
   store.state.showFooter = prevLayout.showFooter;
@@ -199,6 +267,8 @@ onBeforeUnmount(() => {
         <span class="round-kicker">Rodada {{ round.roundNumber }}</span>
         <h1 class="round-title">{{ round.description }}</h1>
         <span class="round-prize" v-if="round.prize">Prêmio: {{ round.prize }}</span>
+        <span class="round-prize">Cartelas concorrendo: {{ Number(round.ticketsCount ?? 0).toLocaleString("pt-BR") }}</span>
+        <span class="round-prize" v-if="loadError">{{ loadError }}</span>
       </div>
 
       <div class="header-right">
@@ -206,13 +276,8 @@ onBeforeUnmount(() => {
           <span class="dot"></span>{{ statusLabel }}
         </span>
         <span class="clock">{{ clockText }}</span>
-        <button type="button" class="ctrl-btn" :disabled="!calledNumbers.length" @click="undoLast">
+        <button type="button" class="ctrl-btn" :disabled="!calledNumbers.length || !canDraw" @click="undoLast">
           <i class="fas fa-rotate-left"></i>&nbsp; Desfazer
-        </button>
-        <button type="button" class="ctrl-btn ctrl-auto" :class="{ 'is-on': autoRunning }"
-          :disabled="isFinished" @click="toggleAuto">
-          <i class="fas" :class="autoRunning ? 'fa-stop' : 'fa-play'"></i>&nbsp;
-          {{ autoRunning ? "Parar teste" : "Teste automático" }}
         </button>
         <button class="exit-btn" type="button" title="Voltar para a rodada" @click="exit">
           <i class="fas fa-arrow-left"></i>
@@ -235,7 +300,7 @@ onBeforeUnmount(() => {
                   type="button"
                   class="ball"
                   :class="{ drawn: c.drawn, last: c.last }"
-                  :disabled="c.drawn || isFinished"
+                  :disabled="c.drawn || !canDraw"
                   :title="c.drawn ? 'Já sorteado' : `Sortear ${c.n}`"
                   @click="drawNumber(c.n)"
                 >
@@ -286,7 +351,20 @@ onBeforeUnmount(() => {
           </div>
         </div>
 
-        <div class="meter-card">
+        <div v-if="winners.length" class="winners-card">
+          <div class="card-head">
+            <span class="now-label">Vencedores</span>
+            <span class="meter-hint">{{ winners.length }} cartela(s)</span>
+          </div>
+          <div class="winners-list">
+            <button v-for="w in winners" :key="w.ticketNumber" type="button" class="winner-item"
+              :title="'Ver canhoto da cartela ' + w.ticketNumber" @click="openMirror(w.ticketNumber)">
+              {{ w.ticketNumber }}
+            </button>
+          </div>
+        </div>
+
+        <div v-else class="meter-card">
           <div class="card-head">
             <span class="now-label">Termômetro de acertos</span>
             <span class="meter-hint">{{ NUMBERS_PER_TICKET }} = vitória</span>
@@ -308,6 +386,35 @@ onBeforeUnmount(() => {
         </div>
       </aside>
     </div>
+
+    <!-- ANIMAÇÃO DE VENCEDOR -->
+    <transition name="fade">
+      <div v-if="celebrating" class="celebrate" @click="celebrating = false">
+        <span
+          v-for="(c, i) in confetti"
+          :key="i"
+          class="confetti"
+          :style="{
+            left: c.left + '%',
+            animationDelay: c.delay + 's',
+            animationDuration: c.duration + 's',
+            background: c.color,
+            width: c.size + 'px',
+            height: c.size * 0.4 + 'px',
+          }"
+        ></span>
+        <div class="celebrate-box">
+          <div class="celebrate-kicker">Temos {{ winners.length === 1 ? "um vencedor" : winners.length + " vencedores" }}!</div>
+          <div class="celebrate-title">PREMIADO!</div>
+          <div class="celebrate-sub">{{ round.prize }}</div>
+        </div>
+      </div>
+    </transition>
+
+    <!-- CANHOTO DA CARTELA VENCEDORA (mesmo modal da tela de Cartelas, sem desvalidar) -->
+    <CanhotoViewerModal v-model="mirrorOpen" :ticket-number="mirrorTicket" :mirror="mirrorWinner.mirror ?? ''"
+      :validated-on="mirrorWinner.validatedOn ?? ''" :sender-name="mirrorWinner.whatsappSenderName ?? ''"
+      :sender-number="mirrorWinner.whatsappSenderNumber ?? ''" />
   </div>
 </template>
 
@@ -875,6 +982,127 @@ onBeforeUnmount(() => {
   .meter-row {
     min-height: 26px;
   }
+}
+
+/* ===== Vencedores ===== */
+.winners-card {
+  flex: 1 1 0;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+  background: rgba(255, 255, 255, 0.04);
+  border: 1px solid rgba(255, 255, 255, 0.08);
+  border-radius: 14px;
+  padding: 1rem 1.1rem;
+  overflow: hidden;
+}
+.winners-list {
+  flex: 1 1 auto;
+  overflow-y: auto;
+  display: flex;
+  flex-wrap: wrap;
+  align-content: flex-start;
+  gap: 0.5rem;
+  padding-top: 0.5rem;
+}
+.winner-item {
+  font-family: inherit;
+  font-size: 1.35rem;
+  font-weight: 800;
+  letter-spacing: 0.06em;
+  color: #0b0e1a;
+  background: linear-gradient(135deg, #ffd166, #3ddc97);
+  border: 0;
+  border-radius: 10px;
+  padding: 0.5rem 0.9rem;
+  cursor: pointer;
+  box-shadow: 0 6px 18px rgba(61, 220, 151, 0.25);
+  transition: transform 0.15s ease;
+}
+.winner-item:hover {
+  transform: translateY(-2px) scale(1.04);
+}
+
+/* ===== Animação de vencedor ===== */
+.celebrate {
+  position: fixed;
+  inset: 0;
+  z-index: 1080;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  background: rgba(5, 7, 14, 0.82);
+  overflow: hidden;
+  cursor: pointer;
+}
+.confetti {
+  position: absolute;
+  top: -20px;
+  border-radius: 2px;
+  opacity: 0.95;
+  animation-name: confetti-fall;
+  animation-timing-function: linear;
+  animation-iteration-count: infinite;
+}
+@keyframes confetti-fall {
+  0% {
+    transform: translateY(0) rotate(0deg);
+  }
+  100% {
+    transform: translateY(110vh) rotate(720deg);
+  }
+}
+.celebrate-box {
+  position: relative;
+  text-align: center;
+  animation: celebrate-pop 0.7s cubic-bezier(0.2, 1.4, 0.4, 1) both;
+}
+.celebrate-kicker {
+  font-size: 1.6rem;
+  font-weight: 700;
+  color: #ffd166;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+}
+.celebrate-title {
+  font-size: clamp(4rem, 13vw, 10rem);
+  font-weight: 900;
+  line-height: 1;
+  color: #fff;
+  text-shadow: 0 0 40px rgba(255, 209, 102, 0.7), 0 0 80px rgba(61, 220, 151, 0.5);
+  animation: celebrate-glow 1.2s ease-in-out infinite alternate;
+}
+.celebrate-sub {
+  margin-top: 0.75rem;
+  font-size: 1.5rem;
+  color: #f1f3ff;
+  opacity: 0.9;
+}
+@keyframes celebrate-pop {
+  0% {
+    transform: scale(0.3);
+    opacity: 0;
+  }
+  100% {
+    transform: scale(1);
+    opacity: 1;
+  }
+}
+@keyframes celebrate-glow {
+  from {
+    transform: scale(1);
+  }
+  to {
+    transform: scale(1.06);
+  }
+}
+.fade-enter-active,
+.fade-leave-active {
+  transition: opacity 0.4s ease;
+}
+.fade-enter-from,
+.fade-leave-to {
+  opacity: 0;
 }
 
 @media (max-width: 720px) {

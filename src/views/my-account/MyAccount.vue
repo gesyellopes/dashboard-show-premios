@@ -3,7 +3,7 @@ import { computed, onBeforeMount, onBeforeUnmount, onMounted } from "vue";
 import { useStore } from "vuex";
 import { useRouter } from "vue-router";
 import ArgonButton from "@/components/common/ArgonButton.vue";
-import { ROLE_PERMISSIONS } from "@/mocks/users";
+import { ROLE_PERMISSIONS } from "@/constants/roles";
 
 const store = useStore();
 const router = useRouter();

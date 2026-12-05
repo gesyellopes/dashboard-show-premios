@@ -1,74 +1,57 @@
-import { MOCK_USERS } from "@/mocks/users";
+import api from "@/services/api";
 
-// Simula um delay de rede
-const delay = (ms) => new Promise(resolve => setTimeout(resolve, ms));
+const onlyDigits = (value) => String(value ?? "").replace(/\D/g, "");
 
-// Remove espaços e caracteres especiais do telefone
-const cleanPhone = (phone) => phone.replace(/\D/g, '');
+const avatarFor = (name) =>
+  `https://ui-avatars.com/api/?name=${encodeURIComponent(name || "Usuario")}&background=0D8ABC&color=fff`;
+
+// Converte o usuário da API (whatsapp com DDI 55) para o formato usado no front
+export function mapUser(u) {
+  const local = onlyDigits(u.whatsapp).replace(/^55/, "");
+  return {
+    id: u.id,
+    name: u.name,
+    role: u.role,
+    phone: local,
+    whatsapp: u.whatsapp,
+    avatar: avatarFor(u.name),
+  };
+}
 
 export const authService = {
   async login(phone, password) {
-    await delay(500);
-
-    const cleanedPhone = cleanPhone(phone);
-    const user = MOCK_USERS.find(u => u.phone === cleanedPhone && u.password === password);
-
-    if (!user) {
-      return {
-        success: false,
-        message: "Telefone ou senha inválidos"
-      };
-    }
-
-    // Gera um token fake
-    const token = btoa(JSON.stringify({ userId: user.id, phone: user.phone, timestamp: Date.now() }));
-
-    return {
-      success: true,
-      token,
-      user: {
-        id: user.id,
-        phone: user.phone,
-        name: user.name,
-        role: user.role,
-        avatar: user.avatar,
-        department: user.department,
-        email: user.email,
-        location: user.location
-      }
-    };
-  },
-
-  async validateToken(token) {
-    await delay(100);
-
     try {
-      const decoded = JSON.parse(atob(token));
-      const user = MOCK_USERS.find(u => u.id === decoded.userId);
-
-      if (!user) {
-        return { valid: false };
-      }
+      const { data } = await api.post("/auth/login", {
+        whatsapp: onlyDigits(phone),
+        password,
+      });
 
       return {
-        valid: true,
-        user: {
-          id: user.id,
-          email: user.email,
-          name: user.name,
-          role: user.role,
-          avatar: user.avatar,
-          department: user.department,
-          phone: user.phone,
-          location: user.location
-        }
+        success: true,
+        token: data.accessToken.token,
+        refreshToken: data.refreshToken.token,
+        user: mapUser(data.user),
       };
-    } catch (error) {
-      return { valid: false };
+    } catch (err) {
+      const status = err.response?.status;
+      if (status === 400 || status === 401) {
+        return { success: false, message: "Telefone ou senha inválidos" };
+      }
+      throw err;
     }
   },
 
-  logout() {
+  async getCurrentUser() {
+    const { data } = await api.get("/auth/me");
+    return mapUser(data);
+  },
+
+  async logout() {
+    try {
+      await api.post("/auth/logout");
+    } catch (_) {
+      // mesmo se a API falhar, o front limpa a sessão local
+    }
     return { success: true };
-  }
+  },
 };

@@ -5,8 +5,8 @@ import Billing from "@/views/billing/Billing.vue";
 import VirtualReality from "@/views/virtual-reality/VirtualReality.vue";
 import RTL from "@/views/rtl/Rtl.vue";
 import Profile from "@/views/profile/Profile.vue";
-import Signup from "@/views/auth/Signup.vue";
 import Signin from "@/views/auth/Signin.vue";
+import store from "@/store";
 import MyAccount from "@/views/my-account/MyAccount.vue";
 
 //Componentes
@@ -31,11 +31,16 @@ const routes = [
     component: Signin,
     meta: { requiresAuth: false }
   },
+  // Cadastro público removido: contas são criadas pelo admin em /usuarios
   {
     path: "/signup",
-    name: "Signup",
-    component: Signup,
-    meta: { requiresAuth: false }
+    redirect: "/signin",
+  },
+  {
+    path: "/usuarios",
+    name: "Usuarios",
+    component: () => import("@/views/usuarios/Usuarios.vue"),
+    meta: { requiresAuth: true, adminOnly: true }
   },
   {
     path: "/dashboard",
@@ -130,6 +135,38 @@ const routes = [
     meta: { requiresAuth: true }
   },
   {
+    path: "/sorteios/:id/rodadas/:roundId",
+    name: "Detalhes da Rodada",
+    component: () => import("../views/sorteio/RoundDetails.vue"),
+    props: true,
+    meta: { requiresAuth: true }
+  },
+  {
+    path: "/eventos",
+    name: "Eventos",
+    component: () => import("../views/eventos/Eventos.vue"),
+    meta: { requiresAuth: true }
+  },
+  {
+    path: "/clientes",
+    name: "Clientes",
+    component: () => import("../views/clientes/Clientes.vue"),
+    meta: { requiresAuth: true, adminOnly: true }
+  },
+  {
+    path: "/configuracoes",
+    name: "Configurações",
+    component: () => import("../views/configuracoes/Configuracoes.vue"),
+    meta: { requiresAuth: true, adminOnly: true }
+  },
+  {
+    path: "/sorteios/:id/relatorio",
+    name: "Relatório do Sorteio",
+    component: () => import("../views/sorteio/RaffleReport.vue"),
+    props: true,
+    meta: { requiresAuth: true }
+  },
+  {
     path: "/sorteios/:id/painel-sorteio",
     name: "Painel Sorteio",
     component: () => import("../views/sorteio/PainelSorteio.vue"),
@@ -160,7 +197,9 @@ router.beforeEach((to, from, next) => {
 
   if (requiresAuth && !isAuth) {
     next("/signin");
-  } else if ((to.path === "/signin" || to.path === "/signup") && isAuth) {
+  } else if (to.path === "/signin" && isAuth) {
+    next("/dashboard");
+  } else if (to.meta.adminOnly && store.state.auth?.user?.role !== "admin") {
     next("/dashboard");
   } else {
     next();

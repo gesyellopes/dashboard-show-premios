@@ -91,6 +91,12 @@ const routes = [
     meta: { requiresAuth: true }
   },
   {
+    path: "/tickets/relatorio",
+    name: "Relatório de Cartelas",
+    component: () => import("@/views/cartelas/RelatorioCartelas.vue"),
+    meta: { requiresAuth: true }
+  },
+  {
     path: "/canhotos",
     name: "Canhotos",
     component: Canhotos,

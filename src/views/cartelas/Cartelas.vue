@@ -1,6 +1,7 @@
 <script setup>
 import { ref, computed, watch, onMounted, onBeforeUnmount } from "vue";
 import { useStore } from "vuex";
+import { useRouter } from "vue-router";
 import DataTable from "datatables.net-vue3";
 import DataTablesCore from "datatables.net-bs5";
 import "datatables.net-bs5/css/dataTables.bootstrap5.min.css";
@@ -11,6 +12,7 @@ import Swal from "sweetalert2";
 import { DateTime } from "luxon";
 
 const store = useStore();
+const router = useRouter();
 const isAdmin = computed(() => store.state.auth.user?.role === "admin");
 
 DataTable.use(DataTablesCore);
@@ -55,6 +57,40 @@ const dtRef = ref(null);
 function reloadTable() {
   const dt = dtRef.value?.dt;
   if (dt) dt.ajax.reload(null, false);
+}
+
+// ===== Ações do cabeçalho: relatório e CSV =====
+const csvLoading = ref(false);
+// evento dos sorteios: mesmo event_id usado no CSV antes do sorteio
+const REPORT_EVENT_ID = 4;
+
+// abre o relatório (página para imprimir/salvar em PDF)
+function openReport() {
+  router.push("/tickets/relatorio");
+}
+
+// mesmo CSV usado antes do sorteio: ticket_number,validated (X = validada)
+async function downloadCsv() {
+  if (csvLoading.value) return;
+  csvLoading.value = true;
+  try {
+    const response = await api.get("/tickets/export", {
+      responseType: "blob",
+      params: { event_id: REPORT_EVENT_ID },
+    });
+    const url = window.URL.createObjectURL(new Blob([response.data]));
+    const link = document.createElement("a");
+    link.href = url;
+    link.setAttribute("download", "cartelas.csv");
+    document.body.appendChild(link);
+    link.click();
+    link.remove();
+    window.URL.revokeObjectURL(url);
+  } catch (e) {
+    Swal.fire({ icon: "error", title: "Erro", text: "Não foi possível baixar o CSV." });
+  } finally {
+    csvLoading.value = false;
+  }
 }
 
 // aplica filtros: volta para a primeira página, senão a página atual pode não existir mais
@@ -732,10 +768,18 @@ function onTableClick(e) {
         </div>
       </div>
 
-      <button type="button" class="ct-refresh" :class="{ 'is-spinning': isLoading }" :disabled="isLoading"
-        @click="reloadTable">
-        <i class="fas fa-rotate"></i> Recarregar
-      </button>
+      <div class="ct-hero-actions">
+        <button type="button" class="ct-action" :disabled="csvLoading" @click="downloadCsv">
+          <i class="fas fa-file-csv"></i> {{ csvLoading ? "Baixando…" : "Baixar CSV" }}
+        </button>
+        <button type="button" class="ct-action ct-action-primary" @click="openReport">
+          <i class="fas fa-file-pdf"></i> Gerar relatório
+        </button>
+        <button type="button" class="ct-refresh" :class="{ 'is-spinning': isLoading }" :disabled="isLoading"
+          @click="reloadTable">
+          <i class="fas fa-rotate"></i> Recarregar
+        </button>
+      </div>
     </section>
 
     <div class="row">
@@ -1090,6 +1134,36 @@ function onTableClick(e) {
 }
 .ct-page .ct-refresh.is-spinning i {
   animation: ct-spin 0.9s linear infinite;
+}
+.ct-page .ct-hero-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.5rem;
+}
+.ct-page .ct-action {
+  border: 1px solid rgba(255, 255, 255, 0.55);
+  border-radius: 999px;
+  padding: 0.55rem 1.1rem;
+  font-weight: 600;
+  color: #fff;
+  background: rgba(255, 255, 255, 0.12);
+  transition: transform 0.2s, background 0.2s, opacity 0.2s;
+}
+.ct-page .ct-action:hover:not(:disabled) {
+  transform: translateY(-2px);
+  background: rgba(255, 255, 255, 0.25);
+}
+.ct-page .ct-action:disabled {
+  opacity: 0.6;
+}
+.ct-page .ct-action-primary {
+  color: var(--ct-primary);
+  background: #fff;
+  border-color: #fff;
+}
+.ct-page .ct-action-primary:hover:not(:disabled) {
+  background: #f3f4ff;
 }
 
 /* FILTROS */

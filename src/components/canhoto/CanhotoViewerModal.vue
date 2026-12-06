@@ -2,10 +2,12 @@
 import { ref, computed, watch, onMounted, onBeforeUnmount } from "vue";
 import { DateTime } from "luxon";
 import BaseModal from "@/components/common/BaseModal.vue";
+import { autoRotateCanhoto } from "@/components/canhoto/canhotoOrientation";
 
 // Visualizador de canhoto: zoom, arraste, rotação e atalhos.
 // Mesmo comportamento do modal da tela de Cartelas, sem a ação de desvalidar.
 // Recebe o nome do arquivo do canhoto (mirror) e monta a URL do storage.
+// Ao carregar, endireita a foto automaticamente pelo QR code do canhoto (ver canhotoOrientation.js).
 
 const props = defineProps({
   modelValue: { type: Boolean, default: false }, // v-model
@@ -290,6 +292,18 @@ function handleMirrorImageError() {
 
 function onMirrorImageLoad() {
   mirrorImageLoaded.value = true;
+  applyAutoRotation();
+}
+
+// Endireita a foto pelo QR do canhoto. Usa uma imagem separada com CORS só para ler os pixels,
+// assim a imagem exibida nunca é afetada. Se falhar (sem QR, sem CORS), fica em 0° e o usuário gira manualmente.
+async function applyAutoRotation() {
+  const src = mirrorUrl.value;
+  const rotation = await autoRotateCanhoto(src, () => src === mirrorUrl.value);
+  if (rotation) {
+    mirrorRotation.value = rotation;
+    clampOffsets();
+  }
 }
 
 function closeMirror() {

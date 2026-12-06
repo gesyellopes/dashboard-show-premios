@@ -7,6 +7,7 @@ import "datatables.net-bs5/css/dataTables.bootstrap5.min.css";
 
 import api from "@/services/api";
 import BaseModal from "@/components/common/BaseModal.vue";
+import { autoRotateCanhoto } from "@/components/canhoto/canhotoOrientation";
 import Swal from "sweetalert2";
 import { DateTime } from "luxon";
 
@@ -172,6 +173,17 @@ function openCanhotoModal(row) {
 
 function onCanhotoImageLoad() {
   canhotoImageLoaded.value = true;
+  applyCanhotoAutoRotation();
+}
+
+// Endireita o canhoto pelo QR code (ver components/canhoto/canhotoOrientation.js)
+async function applyCanhotoAutoRotation() {
+  const src = canhotoUrl.value;
+  const rotation = await autoRotateCanhoto(src, () => src === canhotoUrl.value);
+  if (rotation) {
+    canhotoRotation.value = rotation;
+    clampOffsets();
+  }
 }
 
 function handleCanhotoImageError() {

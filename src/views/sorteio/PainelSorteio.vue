@@ -133,7 +133,9 @@ async function load() {
     hitCounts.value = counts;
     // com ganhador na rodada, o aviso não aparece (a animação de vencedor tem prioridade)
     const hasWinners = (data.data.winners ?? []).length > 0;
-    if (hasLoaded && !hasWinners && counts[XBOCA_LEVEL] !== previousXBoca) startXBoca(counts[XBOCA_LEVEL]);
+    // só aparece quando há pelo menos 1 cartela com 19 acertos
+    const xBocaCount = counts[XBOCA_LEVEL];
+    if (hasLoaded && !hasWinners && xBocaCount >= 1 && xBocaCount !== previousXBoca) startXBoca(xBocaCount);
     hasLoaded = true;
 
     const previousWinners = winners.value.length;

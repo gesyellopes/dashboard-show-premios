@@ -4,6 +4,7 @@ import { useRoute, useRouter } from "vue-router";
 import { useStore } from "vuex";
 import { DateTime } from "luxon";
 import api from "@/services/api";
+import { renderCanhotoUpright } from "@/components/canhoto/canhotoOrientation";
 
 // Relatório completo de um sorteio com todas as rodadas encerradas.
 // Layout pensado para impressão: "Baixar PDF" abre a caixa de impressão do navegador
@@ -17,6 +18,20 @@ const raffleId = route.params.id;
 const loading = ref(true);
 const loadError = ref("");
 const report = ref(null);
+const canhotoThumbs = ref({}); // ticketNumber -> miniatura do canhoto já endireitada (data URL)
+
+// Gera as miniaturas dos canhotos dos ganhadores, já rotacionadas pelo QR
+async function loadCanhotoThumbs() {
+  const winners = (report.value?.rounds ?? []).flatMap((r) => r.winners ?? []);
+  await Promise.all(
+    winners
+      .filter((w) => w.mirror)
+      .map(async (w) => {
+        const dataUrl = await renderCanhotoUpright(w.mirror);
+        canhotoThumbs.value = { ...canhotoThumbs.value, [w.ticketNumber]: dataUrl || "" }; // "" = falhou
+      })
+  );
+}
 
 const prevLayout = { showSidenav: true, showNavbar: true, showFooter: true };
 let previousTitle = "";
@@ -85,6 +100,7 @@ async function load() {
       return;
     }
     report.value = data.data;
+    loadCanhotoThumbs(); // não bloqueia a tela: as miniaturas aparecem conforme ficam prontas
   } catch (e) {
     loadError.value = e?.response?.data?.message || "Não foi possível gerar o relatório.";
   } finally {
@@ -237,6 +253,21 @@ onBeforeUnmount(() => {
             </tr>
           </tbody>
         </table>
+
+        <div v-if="r.winners.length" class="rpt-canhotos">
+          <figure v-for="w in r.winners" :key="`c-${w.ticketNumber}`" class="rpt-canhoto-box">
+            <figcaption>
+              <span class="rpt-ticket">Cartela {{ w.ticketNumber }}</span>
+              <span class="rpt-muted">{{ fmtDateTime(w.validatedOn) }}</span>
+            </figcaption>
+            <img v-if="canhotoThumbs[w.ticketNumber]" :src="canhotoThumbs[w.ticketNumber]" :alt="`Canhoto ${w.ticketNumber}`" class="rpt-canhoto" />
+            <div v-else class="rpt-canhoto-empty">
+              <span v-if="!w.mirror">Sem canhoto</span>
+              <span v-else-if="w.ticketNumber in canhotoThumbs">Canhoto não carregou</span>
+              <span v-else>Carregando canhoto…</span>
+            </div>
+          </figure>
+        </div>
 
         <h3 class="rpt-h3">Ordem dos sorteios</h3>
         <p v-if="!r.calledNumbers.length" class="rpt-muted">Nenhum número foi sorteado.</p>
@@ -468,6 +499,49 @@ onBeforeUnmount(() => {
   padding: 0.55rem 0.7rem;
   border-bottom: 1px solid #eef1f7;
 }
+.rpt-canhotos {
+  display: grid;
+  grid-template-columns: 1fr;
+  gap: 1rem;
+  margin-top: 0.75rem;
+}
+
+.rpt-canhoto-box {
+  margin: 0;
+  padding: 0.75rem;
+  border: 1px solid #d9d9d9;
+  border-radius: 8px;
+  background: #fafafa;
+  break-inside: avoid;
+}
+
+.rpt-canhoto-box figcaption {
+  display: flex;
+  justify-content: space-between;
+  align-items: baseline;
+  flex-wrap: wrap;
+  gap: 0.25rem;
+  margin-bottom: 0.5rem;
+  font-size: 0.85rem;
+}
+
+.rpt-canhoto {
+  display: block;
+  width: 100%;
+  height: auto;
+  border-radius: 4px;
+  -webkit-print-color-adjust: exact;
+  print-color-adjust: exact;
+}
+
+.rpt-canhoto-empty {
+  padding: 2rem 0;
+  text-align: center;
+  color: #888;
+  border: 1px dashed #ccc;
+  border-radius: 4px;
+}
+
 .rpt-ticket {
   font-family: ui-monospace, "Consolas", monospace;
   font-weight: 700;

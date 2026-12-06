@@ -8,6 +8,7 @@ import "datatables.net-bs5/css/dataTables.bootstrap5.min.css";
 
 import api from "@/services/api";
 import BaseModal from "@/components/common/BaseModal.vue"; // ajuste se seu path for outro
+import { autoRotateCanhoto } from "@/components/canhoto/canhotoOrientation";
 import Swal from "sweetalert2";
 import { DateTime } from "luxon";
 
@@ -190,6 +191,17 @@ function openMirrorModal(row) {
 
 function onMirrorImageLoad() {
   mirrorImageLoaded.value = true;
+  applyMirrorAutoRotation();
+}
+
+// Endireita o canhoto pelo QR code (ver components/canhoto/canhotoOrientation.js)
+async function applyMirrorAutoRotation() {
+  const src = mirrorUrl.value;
+  const rotation = await autoRotateCanhoto(src, () => src === mirrorUrl.value);
+  if (rotation) {
+    mirrorRotation.value = rotation;
+    clampOffsets();
+  }
 }
 
 // ===== Zoom, pan e rotação =====

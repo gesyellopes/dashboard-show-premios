@@ -55,6 +55,20 @@ function startCelebration() {
   celebrateTimer = setTimeout(() => (celebrating.value = false), 7000);
 }
 
+// ===== X na boca (19 acertos): aviso discreto, sem bloquear a tela =====
+const XBOCA_LEVEL = NUMBERS_PER_TICKET - 1;
+const XBOCA_MS = 9600; // duração do aviso em tela cheia
+const xBoca = ref({ visible: false, key: 0, count: 0 });
+let xBocaTimer = null;
+let hasLoaded = false;
+
+function startXBoca(count) {
+  // a chave muda a cada aviso, para a animação recomeçar mesmo se um novo aviso chegar no meio
+  xBoca.value = { visible: true, key: xBoca.value.key + 1, count };
+  clearTimeout(xBocaTimer);
+  xBocaTimer = setTimeout(() => (xBoca.value.visible = false), XBOCA_MS);
+}
+
 function openMirror(ticketNumber) {
   mirrorTicket.value = ticketNumber;
   mirrorOpen.value = true;
@@ -111,9 +125,16 @@ async function load() {
 
     const counts = Array(NUMBERS_PER_TICKET + 1).fill(0);
     for (const h of data.data.hitsBreakdown) {
-      if (h.hits >= 1 && h.hits <= NUMBERS_PER_TICKET) counts[h.hits] = h.count;
+      // hits 0 = cartelas que ainda não acertaram nenhum número (começam todas aqui)
+      if (h.hits >= 0 && h.hits <= NUMBERS_PER_TICKET) counts[h.hits] = h.count;
     }
+    // "X na boca": aviso discreto sempre que a quantidade de cartelas com 19 acertos muda
+    const previousXBoca = hitCounts.value[XBOCA_LEVEL];
     hitCounts.value = counts;
+    // com ganhador na rodada, o aviso não aparece (a animação de vencedor tem prioridade)
+    const hasWinners = (data.data.winners ?? []).length > 0;
+    if (hasLoaded && !hasWinners && counts[XBOCA_LEVEL] !== previousXBoca) startXBoca(counts[XBOCA_LEVEL]);
+    hasLoaded = true;
 
     const previousWinners = winners.value.length;
     winners.value = data.data.winners ?? [];
@@ -165,7 +186,8 @@ async function undoLast() {
 const maxHitCount = computed(() => Math.max(1, ...hitCounts.value.slice(1)));
 
 const meterRows = computed(() =>
-  Array.from({ length: NUMBERS_PER_TICKET }, (_, i) => NUMBERS_PER_TICKET - i).map((level) => ({
+  // níveis 20 até 0 (inclusive o 0 = cartelas sem nenhum acerto)
+  Array.from({ length: NUMBERS_PER_TICKET + 1 }, (_, i) => NUMBERS_PER_TICKET - i).map((level) => ({
     level,
     count: hitCounts.value[level],
     pct: (hitCounts.value[level] / maxHitCount.value) * 100,
@@ -174,12 +196,6 @@ const meterRows = computed(() =>
     width: 40 + (60 * level) / NUMBERS_PER_TICKET, // seta cresce do 00 ao 20
   }))
 );
-
-function ballColor(n) {
-  // cor por coluna da cartela, para lembrar o padrão visual do bingo
-  const palette = ["#ff5e7e", "#ffb020", "#3ddc97", "#4cc9f0", "#b388ff"];
-  return palette[Math.floor((n - 1) / PER_LETTER)];
-}
 
 // do verde (20 = vitória) ao vermelho (00), como no termômetro do print
 function levelColor(level) {
@@ -243,6 +259,7 @@ onBeforeUnmount(() => {
   clearInterval(clockTimer);
   clearInterval(refreshTimer);
   clearTimeout(celebrateTimer);
+  clearTimeout(xBocaTimer);
   window.removeEventListener("keydown", onKeydown);
   store.state.showSidenav = prevLayout.showSidenav;
   store.state.showNavbar = prevLayout.showNavbar;
@@ -254,7 +271,8 @@ onBeforeUnmount(() => {
   <div class="painel">
     <div class="painel-bg" aria-hidden="true"></div>
 
-    <!-- HEADER -->
+    <div class="painel-main">
+    <!-- HEADER (ocupa só a coluna da cartela; a sidebar sobe até o topo) -->
     <header class="painel-header">
       <div class="brand">
         <div class="brand-badge">
@@ -266,9 +284,11 @@ onBeforeUnmount(() => {
       <div class="round-info">
         <span class="round-kicker">Rodada {{ round.roundNumber }}</span>
         <h1 class="round-title">{{ round.description }}</h1>
-        <span class="round-prize" v-if="round.prize">Prêmio: {{ round.prize }}</span>
-        <span class="round-prize">Cartelas concorrendo: {{ Number(round.ticketsCount ?? 0).toLocaleString("pt-BR") }}</span>
-        <span class="round-prize" v-if="loadError">{{ loadError }}</span>
+        <div class="round-meta">
+          <span class="round-prize" v-if="round.prize">Prêmio: {{ round.prize }}</span>
+          <span class="round-prize">Cartelas concorrendo: {{ Number(round.ticketsCount ?? 0).toLocaleString("pt-BR") }}</span>
+          <span class="round-prize" v-if="loadError">{{ loadError }}</span>
+        </div>
       </div>
 
       <div class="header-right">
@@ -285,8 +305,6 @@ onBeforeUnmount(() => {
       </div>
     </header>
 
-    <!-- CORPO -->
-    <div class="painel-body">
       <!-- ESQUERDA: cartela + sequência -->
       <section class="board-card">
         <div class="board-wrap">
@@ -331,14 +349,15 @@ onBeforeUnmount(() => {
           </div>
         </div>
       </section>
+    </div>
 
-      <!-- DIREITA: bola da vez e termômetro -->
+    <!-- DIREITA: bola da vez e termômetro, do topo ao fim da tela -->
       <aside class="side">
         <div class="now-card">
           <span class="now-label">Última bola</span>
           <transition name="pop" mode="out-in">
             <div v-if="lastCalled" :key="lastCalled.number + '-' + lastCalled.drawOrder" class="now-ball"
-              :style="{ '--ball': ballColor(lastCalled.number) }">
+              :style="{ '--ball': '#b8223f' }">
               {{ lastCalled.number }}
             </div>
             <div v-else key="empty" class="now-ball empty">--</div>
@@ -385,7 +404,6 @@ onBeforeUnmount(() => {
           </ul>
         </div>
       </aside>
-    </div>
 
     <!-- ANIMAÇÃO DE VENCEDOR -->
     <transition name="fade">
@@ -411,6 +429,15 @@ onBeforeUnmount(() => {
       </div>
     </transition>
 
+    <!-- AVISO X NA BOCA (19 acertos): tela cheia, mas sem bloquear cliques -->
+    <div v-if="xBoca.visible" :key="xBoca.key" class="xboca" role="status" aria-live="polite">
+      <div class="xboca-glow"></div>
+      <div class="xboca-box">
+        <span class="xboca-title">{{ xBoca.count }} NA BOA</span>
+        <span class="xboca-sub">{{ xBoca.count === 1 ? "cartela" : "cartelas" }} com {{ XBOCA_LEVEL }} acertos, falta 1 número</span>
+      </div>
+    </div>
+
     <!-- CANHOTO DA CARTELA VENCEDORA (mesmo modal da tela de Cartelas, sem desvalidar) -->
     <CanhotoViewerModal v-model="mirrorOpen" :ticket-number="mirrorTicket" :mirror="mirrorWinner.mirror ?? ''"
       :validated-on="mirrorWinner.validatedOn ?? ''" :sender-name="mirrorWinner.whatsappSenderName ?? ''"
@@ -423,8 +450,9 @@ onBeforeUnmount(() => {
   position: fixed;
   inset: 0;
   z-index: 1050;
-  display: flex;
-  flex-direction: column;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) 300px;
+  grid-template-rows: minmax(0, 1fr);
   gap: 1rem;
   padding: 1.25rem 1.5rem;
   color: #f1f3ff;
@@ -442,13 +470,22 @@ onBeforeUnmount(() => {
     linear-gradient(160deg, #0b0e1a 0%, #111629 100%);
 }
 
+/* coluna esquerda: header + cartela */
+.painel-main {
+  min-width: 0;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 1rem;
+}
+
 /* ===== HEADER ===== */
 .painel-header {
   display: grid;
   grid-template-columns: auto 1fr auto;
   align-items: center;
-  gap: 1.25rem;
-  padding: 0.8rem 1.1rem;
+  gap: 1rem;
+  padding: 0.45rem 0.9rem;
   border-radius: 18px;
   background: rgba(255, 255, 255, 0.05);
   border: 1px solid rgba(255, 255, 255, 0.08);
@@ -457,8 +494,8 @@ onBeforeUnmount(() => {
 .brand-badge {
   display: flex;
   flex-direction: column;
-  padding: 0.5rem 1rem;
-  border-radius: 12px;
+  padding: 0.3rem 0.8rem;
+  border-radius: 10px;
   background: linear-gradient(135deg, #ffb020, #ff5e7e);
   color: #14101f;
   line-height: 1.1;
@@ -487,9 +524,14 @@ onBeforeUnmount(() => {
   color: #ffb020;
   font-weight: 700;
 }
+.round-meta {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.15rem 1rem;
+}
 .round-title {
   margin: 0;
-  font-size: clamp(1.3rem, 2.4vw, 2rem);
+  font-size: clamp(1.1rem, 1.8vw, 1.5rem);
   font-weight: 800;
   white-space: nowrap;
   overflow: hidden;
@@ -579,16 +621,9 @@ onBeforeUnmount(() => {
   color: #ff5e7e;
 }
 
-/* ===== BODY ===== */
-.painel-body {
-  flex: 1;
-  min-height: 0;
-  display: grid;
-  grid-template-columns: 1fr 300px;
-  gap: 1rem;
-}
-
+/* ===== CARTELA ===== */
 .board-card {
+  flex: 1 1 auto;
   min-height: 0;
   min-width: 0;
   display: flex;
@@ -965,11 +1000,14 @@ onBeforeUnmount(() => {
 @media (max-width: 1100px) {
   .painel {
     overflow: auto;
-  }
-  .painel-body {
     grid-template-columns: 1fr;
+    grid-template-rows: auto;
+  }
+  .painel-main {
+    flex: none;
   }
   .board-card {
+    flex: none;
     height: 70vh;
   }
   .side {
@@ -1021,6 +1059,82 @@ onBeforeUnmount(() => {
 }
 .winner-item:hover {
   transform: translateY(-2px) scale(1.04);
+}
+
+/* ===== Aviso X na boca (tela cheia, mas diferente da animação de vencedor: borda dourada
+   pulsando e um cartão pequeno no centro, sem overlay escuro nem confete) ===== */
+.xboca {
+  position: fixed;
+  inset: 0;
+  z-index: 1060;
+  pointer-events: none;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  animation: xboca-life 9.6s ease both;
+}
+.xboca-glow {
+  position: absolute;
+  inset: 0;
+  background: radial-gradient(ellipse at center, transparent 45%, rgba(255, 215, 0, 0.22) 78%, rgba(255, 176, 32, 0.42) 100%);
+  box-shadow: inset 0 0 120px rgba(255, 215, 0, 0.3);
+  animation: xboca-pulse 1.2s ease-in-out infinite alternate;
+}
+.xboca-box {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 0.3rem;
+  padding: 1.1rem 2.6rem;
+  border-radius: 16px;
+  background: #0d0a16; /* sólido: sem transparência, para o texto ficar nítido */
+  border: 2px solid #ffd700;
+  animation: xboca-scale 0.6s cubic-bezier(0.2, 1.2, 0.4, 1) both;
+}
+.xboca-title {
+  font-size: clamp(2.4rem, 5vw, 3.6rem);
+  font-weight: 900;
+  line-height: 1.05;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+  color: #ffd700;
+}
+.xboca-sub {
+  font-size: 1.05rem;
+  font-weight: 600;
+  color: #ffffff;
+  font-variant-numeric: tabular-nums;
+}
+@keyframes xboca-life {
+  0% {
+    opacity: 0;
+  }
+  8%,
+  84% {
+    opacity: 1;
+  }
+  100% {
+    opacity: 0;
+  }
+}
+@keyframes xboca-pulse {
+  from {
+    opacity: 0.55;
+  }
+  to {
+    opacity: 1;
+  }
+}
+@keyframes xboca-scale {
+  from {
+    opacity: 0;
+    transform: scale(0.85);
+  }
+  to {
+    opacity: 1;
+    transform: scale(1);
+  }
 }
 
 /* ===== Animação de vencedor ===== */

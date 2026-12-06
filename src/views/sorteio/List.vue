@@ -201,7 +201,7 @@ const actionsColumn = {
   orderable: false,
   defaultContent: "-",
   render: (_d, _t, row) =>
-    `<button class='btn btn-outline-dark btn-sm mb-0 me-1 js-edit-raffle' data-id='${row?.id}' title='Editar sorteio'><i class='fas fa-pen'></i> Editar</button>` +
+    `<button class='btn btn-primary btn-sm mb-0 me-1 js-edit-raffle' data-id='${row?.id}' title='Editar sorteio'><i class='fas fa-pen'></i> Editar</button>` +
     `<button class='btn btn-danger btn-sm mb-0 js-delete-raffle' data-id='${row?.id}' title='Excluir sorteio'><i class='fas fa-trash'></i> Excluir</button>`,
 };
 
@@ -214,7 +214,7 @@ const reportColumn = {
   defaultContent: "-",
   render: (_d, _t, row) =>
     row?.canReport
-      ? `<button class='btn btn-outline-dark btn-sm mb-0 js-report-raffle' data-id='${row.id}' title='Baixar relatório do sorteio'><i class='fas fa-file-pdf'></i> Relatório</button>`
+      ? `<button class='btn btn-info btn-sm mb-0 js-report-raffle' data-id='${row.id}' title='Baixar relatório do sorteio'><i class='fas fa-file-pdf'></i> Relatório</button>`
       : "<span class='text-muted'>Em andamento</span>",
 };
 

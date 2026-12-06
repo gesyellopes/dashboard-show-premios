@@ -80,6 +80,17 @@ const loadUnits = async () => {
   }
 };
 
+// data/hora curta (dd/mm/aaaa hh:mm) para caber na tabela
+function formatDataHora(date) {
+  return date.toLocaleString("pt-BR", {
+    day: "2-digit",
+    month: "2-digit",
+    year: "numeric",
+    hour: "2-digit",
+    minute: "2-digit",
+  });
+}
+
 // ===== Columns =====
 const columns = [
   {
@@ -111,7 +122,7 @@ const columns = [
     render: (_d, _t, row) => {
       if (!row?.startAt) return "-";
       const date = new Date(row.startAt);
-      return date.toLocaleString();
+      return formatDataHora(date);
     },
   },
   {
@@ -122,7 +133,7 @@ const columns = [
     render: (_d, _t, row) => {
       if (!row?.decidedAt) return "-";
       const date = new Date(row.decidedAt);
-      return date.toLocaleString();
+      return formatDataHora(date);
     },
   },
   {
@@ -155,7 +166,7 @@ const columns = [
     defaultContent: "-",
     render: (_d, _t, row) => {
       // Tela do sorteio só existe depois que a rodada foi iniciada
-      const openBtn = `<button class='btn btn-outline-dark btn-sm js-open-painel' data-id='${row.id}' title='Abrir tela do sorteio'><i class='fas fa-tv'></i> Abrir Sorteio</button>`;
+      const openBtn = `<button class='btn btn-primary btn-sm mb-1 js-open-painel' data-id='${row.id}' title='Abrir tela do sorteio'><i class='fas fa-tv'></i> Abrir Sorteio</button>`;
       if (!row?.status) return "-";
       if (row.status === 'scheduled') {
         const deleteBtn = isAdmin ? ` <button class='btn btn-danger btn-sm js-delete-round' data-id='${row.id}' title='Excluir rodada'><i class='fas fa-trash'></i> Excluir</button>` : '';
@@ -169,7 +180,7 @@ const columns = [
         `;
       }
       if (row.status === 'closed') {
-        return `${openBtn} <button class='btn btn-outline-dark btn-sm js-round-details' data-id='${row.id}' title='Ver detalhes da rodada'><i class='fas fa-list'></i> Ver detalhes</button>`;
+        return `${openBtn} <button class='btn btn-info btn-sm mb-1 js-round-details' data-id='${row.id}' title='Ver detalhes da rodada'><i class='fas fa-list'></i> Ver detalhes</button>`;
       }
       return "-";
     }
@@ -184,7 +195,8 @@ const options = {
   lengthChange: false,
   pageLength: 30,
   ordering: false,
-  responsive: true,
+  responsive: false, // sem colapsar colunas: a tabela usa a largura toda e rola na horizontal se faltar espaço
+  autoWidth: false,
   stateSave: false,
 };
 
@@ -409,10 +421,10 @@ onMounted(loadUnits);
           <div class="card-body">
             <div class="row">
               <!-- ✅ TABELA -->
-              <div class="col-12 tickets-table">
+              <div class="col-12 tickets-table table-responsive">
                 <!-- wrapper captura clique nos badges -->
                 <div @click="onTableClick">
-                  <DataTable ref="dtRef" class="table table-striped table-hover align-items-center mb-0"
+                  <DataTable ref="dtRef" class="table table-striped table-hover align-items-center mb-0 w-100 sorteio-rounds-table"
                     :columns="columns" :options="options" :ajax="ajaxTickets" />
                 </div>
               </div>
@@ -450,3 +462,21 @@ onMounted(loadUnits);
     </BaseModal>
   </div>
 </template>
+
+<style>
+/* tabela de rodadas: ocupa a largura do card; datas não quebram, descrição e opções quebram linha */
+.sorteio-rounds-table th,
+.sorteio-rounds-table td {
+  vertical-align: middle;
+}
+.sorteio-rounds-table td:nth-child(2) {
+  min-width: 180px;
+}
+.sorteio-rounds-table td:nth-child(4),
+.sorteio-rounds-table td:nth-child(5) {
+  white-space: nowrap;
+}
+.sorteio-rounds-table td:nth-child(8) {
+  min-width: 240px;
+}
+</style>
